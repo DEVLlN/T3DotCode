@@ -519,3 +519,101 @@ index 30a58c3d..9e8f3b16 100644
      blocksSubmission: voiceInputBlocksSubmission(state),
      freezesEditor:
        voiceInputBlocksSubmission(state) && (!input.allowDraftEdits || snapshot.sendPending),
+diff --git a/apps/web/src/components/mcp/useInAnotherAppDialogStore.ts b/apps/web/src/components/mcp/useInAnotherAppDialogStore.ts
+--- a/apps/web/src/components/mcp/useInAnotherAppDialogStore.ts
++++ b/apps/web/src/components/mcp/useInAnotherAppDialogStore.ts
+@@ -5,6 +5,7 @@
+
+ export const mcpAppDialogRequestAtom = Atom.make<{
+   readonly environmentId: EnvironmentId | null;
++  readonly forDot?: boolean;
+ } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("mcp:use-in-another-app"));
+
+ /** Opens the wizard for `environmentId`, or for the one Sharing & access picks when null. */
+@@ -12,6 +13,10 @@
+   appAtomRegistry.set(mcpAppDialogRequestAtom, { environmentId });
+ }
+
++export function openDotSetup(environmentId: EnvironmentId): void {
++  appAtomRegistry.set(mcpAppDialogRequestAtom, { environmentId, forDot: true });
++}
++
+ export function closeUseInAnotherApp(): void {
+   appAtomRegistry.set(mcpAppDialogRequestAtom, null);
+ }
+diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
+--- a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
++++ b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
+@@ -61,17 +61,21 @@
+ import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
+ import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+ import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
+-import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
++import { closeUseInAnotherApp, mcpAppDialogRequestAtom } from "./useInAnotherAppDialogStore";
+
+ export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
+-  const { environment, label } = useAccessEnvironment(requested);
++  const forDot = useAtomValue(mcpAppDialogRequestAtom)?.forDot === true;
++  const selected = useAccessEnvironment(requested);
++  // Never silently fall back to a different environment if the chosen one disappears.
++  const environment = forDot && selected.environment?.environmentId !== requested ? null : selected.environment;
++  const label = environment ? selected.label : null;
+   const gt = useGT();
+-  const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
++  const title = `${forDot ? gt`Connect Dot to T3 Code` : gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
+   return (
+     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
+       <WizardPopup>
+         {environment !== null && hasCloudPublicConfig() ? (
+-          <Wizard key={environment.environmentId} environment={environment} title={title} />
++          <Wizard key={environment.environmentId} environment={environment} title={title} forDot={forDot} />
+         ) : (
+           <>
+             <WizardHeader title={title} />
+@@ -103,7 +107,9 @@
+ function Wizard({
+   environment,
+   title,
++  forDot,
+ }: {
++  readonly forDot: boolean;
+   readonly environment: EnvironmentPresentation;
+   readonly title: string;
+ }) {
+@@ -111,9 +117,12 @@
+   const m = useMessages();
+   const gate = useGate(environment);
+   const levels = useGrantableLevels(environment);
+-  const [step, setStep] = useState<Step>(0);
+-  const [choice, setChoice] = useState<Choice | null>(null);
+-  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
++  const dotApp = forDot ? MCP_APPS.find(app => app.id === "chatgpt" && !app.hidden) : null;
++  const [requestedStep, setStep] = useState<Step>(dotApp ? 1 : 0);
++  const step = requestedStep === 1 && environment.serverConfig?.environment.capabilities.mcpHostedApproval
++    ? 2 : requestedStep;
++  const [choice, setChoice] = useState<Choice | null>(dotApp ?? null);
++  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(forDot ? "read-only" : null);
+   const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
+   const open = gate.gate.kind === "open";
+   // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
+@@ -139,6 +148,11 @@
+         ) : null}
+       </WizardHeader>
+       <WizardPanel>
++        {forDot && choice === dotApp && step === 2 && open && (
++          <p className="mb-4 text-sm text-muted-foreground">
++            <T>Use the same ChatGPT account as your Dot. In Plugins, choose +, add a custom MCP server, paste the URL, select OAuth and install it. Start with read-only access. Keep approval codes out of chat.</T>
++          </p>
++        )}
+         {gate.gate.kind !== "open" ? (
+           <GateScreen environment={environment} gate={gate} />
+         ) : step === 0 ? (
+@@ -189,7 +203,7 @@
+               <T>Done</T>
+             </Button>
+           ) : (
+-            <Button disabled={step === 0 ? choice === null : access === null} onClick={next}>
++            <Button disabled={step === 0 ? choice === null : access === null || (forDot && levels.get(access) !== undefined)} onClick={next}>
+               <T>Next</T>
+             </Button>
+           )}

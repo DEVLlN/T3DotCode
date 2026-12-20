@@ -31,6 +31,19 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 - If a verification screen stalls, use **Check sign-in** or **Reconnect**. Verification stays with the provider. Some accounts or network policies may prevent embedded sign-in.
 - The sidebar caches the Dot name and a small PNG locally. Unavailable artwork falls back to a generic icon. The add-on reads the loaded Dot conversation and interacts with its composer inside T3. Messages and attachments go to ChatGPT when submitted. There is no T3DotCode cloud service. T3 and ChatGPT retain their own local data and privacy settings.
 
+## Let Dot manage a T3 environment
+
+Open **Dot → … → T3 environments** and choose a machine. If you already connected T3 to ChatGPT, skip straight to **Check access**.
+
+1. Select **Set up ChatGPT**. T3 opens its own sharing wizard with ChatGPT selected. Sign in to T3 Connect and enable the selected machine’s tunnel if prompted. This makes the server reachable through T3 Connect. Review any linked machines shown in the wizard.
+2. Select **Copy URL and open ChatGPT**. In the same ChatGPT account as your Dot, open **Plugins → + → Add custom MCP server**, paste the URL, select **OAuth**, then create and install the plugin. Allow it for your Dot if prompted. This requires a ChatGPT account that supports custom plugins in Dot.
+3. Approve access in T3. Start with **Read-only** to inspect projects, threads and preferences. Some servers ask you to choose a level before opening ChatGPT and give you a one-time code. Enter that only on T3’s approval page. Never send a code, password or access token to Dot.
+4. Back in **T3 environments**, click **Check access**. Review the draft and press **Send**. Check that Dot reports the expected machine. A ChatGPT session listed by name is only a hint. It cannot prove which account or Dot has access.
+
+**Ask your Dot** adds an editable request to the composer. Try **Review threads**, **Start a thread** or **Change a preference**. With text already in the composer, **Use my draft** adds the selected environment ID above your own request. These instructions guide Dot. T3 enforces permissions. Thread actions require more than read-only access, and some settings require full access, which can allow commands and file edits without further approval.
+
+Use **Manage access** to review or revoke a connection on the selected machine. Use **Manage environments** to add or reconnect machines. Signing in to Dot alone grants no T3 permissions. The add-on never sends a setup request automatically.
+
 ## What works and what to expect
 
 The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to five files totaling 10 MB. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
@@ -52,6 +65,6 @@ For manual selection, pass a quoted path to the launcher, or use `--version 0.1.
 
 ### Development
 
-Run `node --test tests/installed.test.mjs` for installer tests. With Electron installed, run `electron tests/session.cjs` to exercise a simulated login, avatar, send and reconnect in a temporary profile. No live account is needed. The browser test file in `web/` runs inside the matching T3 web workspace after applying `scripts/overlay.mjs` with its exported `overlay(root, version)` function. Run `vp test run --project browser --maxWorkers=1 src/components/DotConversation.browser.test.tsx` in `apps/web` with Playwright Chromium installed.
+Run `node --test tests/installed.test.mjs` for installer tests. With Electron installed, run `electron tests/session.cjs` to exercise a simulated login, avatar, send and reconnect in a temporary profile. No live account is needed. The browser tests in `web/` run inside the matching T3 web workspace after applying `scripts/overlay.mjs` with its exported `overlay(root, version)` function. Run `vp test run --project browser --maxWorkers=1 src/components/Dot*.browser.test.tsx` in `apps/web` with Playwright Chromium installed.
 
 Based on [T3 Code](https://github.com/pingdotgg/t3code). See [LICENSE](LICENSE) for the MIT terms.

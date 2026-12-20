@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, T } from "gt-react";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { observeResize } from "~/lib/observeResize";
@@ -22,7 +23,7 @@ import {
 } from "./DotIdentity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Maximize2, PanelRightOpen, Ellipsis, X, Reply, Monitor } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { isElectron } from "~/env";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -31,6 +32,8 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
 import { useDotPanel } from "./useDotPanel";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+
+const DotEnvironments = lazy(() => import("./DotEnvironments"));
 
 const dotClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dotDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -157,6 +160,8 @@ export function DotConversation() {
   }
   const visible = full || opened;
   const panel = useDotPanel(full);
+  const [showEnvironments, setShowEnvironments] = useState(false);
+  const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [draft, setDraft] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [notice, setNotice] = useState("");
@@ -589,6 +594,37 @@ export function DotConversation() {
           : "relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
       }
     >
+      {showEnvironments && (
+        <Suspense fallback={null}>
+          <DotEnvironments
+            selected={environmentId}
+            select={setEnvironmentId}
+            onClose={() => setShowEnvironments(false)}
+            draft={draft}
+            canDraft={
+              ready &&
+              !snapshot.calling &&
+              !snapshot.reviewingDraft &&
+              !snapshot.hasDraft &&
+              !reply &&
+              !files.length &&
+              !sending &&
+              !connecting &&
+              !review &&
+              !reacting &&
+              blockedRoom !== room
+            }
+            insert={(text) => {
+              setDraft(text);
+              setShowEnvironments(false);
+              requestAnimationFrame(() => {
+                textarea.current?.focus({ preventScroll: true });
+                textarea.current?.setSelectionRange(text.length, text.length);
+              });
+            }}
+          />
+        </Suspense>
+      )}
       {!full && (
         <RightPanelResizeHandle
           className="-left-1.5 w-2 max-md:hidden [-webkit-app-region:no-drag] [&>span]:left-1.5"
@@ -655,6 +691,9 @@ export function DotConversation() {
                 <Ellipsis />
               </MenuTrigger>
               <MenuPopup align="end" width="content">
+                <MenuItem onClick={() => setShowEnvironments(true)}>
+                  <T>T3 environments</T>
+                </MenuItem>
                 {direct && (
                   <MenuItem
                     disabled={sending || connecting || snapshot.calling}

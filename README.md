@@ -9,7 +9,7 @@
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
 2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/archive/refs/heads/main.zip) and extract the ZIP. Review the source before running it.
 3. On **macOS**, open **T3DotCode.command**. On **Windows**, open **T3DotCode.cmd**. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
-4. Wait for **Ready for T3 Code**. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
+4. Wait for **Ready for T3 Code**. If you want automatic compatibility builds, say yes to the optional update helper. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
 
 **Trust matters.** A custom frontend runs with your T3 permissions, including access to conversations, connected environments and command execution. Keep the generated folder private. Only select a build you trust. See [T3’s custom frontend guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md).
@@ -18,9 +18,21 @@
 
 The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windows `%USERPROFILE%\.t3dotcode`). Rerunning setup reuses a completed matching build. It never replaces T3 files or changes T3's frontend preference on your behalf.
 
-**Updates** — After a T3 update, rerun setup and select the matching folder. For an add-on update, download the new ZIP and repeat setup. If an upstream change breaks compatibility, use **View → Restore Bundled Frontend**.
+### Keeping Dot through T3 updates
 
-**Removal** — Restore the bundled frontend in each app first. You can then delete the extracted ZIP folder and the generated `.t3dotcode` folder. This leaves T3's projects and browser data intact.
+Choose the installed **app** during setup to get a permanent frontend folder for that installation. Stable and Nightly use separate paths. Trust that folder once. If you used an older version-numbered folder, run setup again and select the new permanent folder once. A version entered by hand creates a standalone build without tracking an app.
+
+**Automatic checks are optional.** With your approval, setup copies this add-on’s build scripts and interface source under `~/.t3dotcode/helpers`. It registers a per-user LaunchAgent on macOS or a limited, interactive Task Scheduler task on Windows. Every ten minutes while you’re signed in it inspects the selected T3 installation. It leaves T3’s own updater, projects, profile and settings alone. It never restarts the app.
+
+When T3 changes, the helper downloads and builds the corresponding official release source. This runs build code from future T3 releases with your user permissions. Only the three listed releases have pinned archive checksums. Other versions must resolve to their exact official release tag. Enable the helper only if you trust those updates. The helper does not pull new T3DotCode code from GitHub.
+
+The helper compares the staged assets with the completed build and rechecks the installed version and running processes before switching. Quit T3 fully and allow up to ten minutes after the build completes. A previous interface stays in a sibling `Previous-…` folder for recovery. A missing tag, incompatible patch or build failure leaves the active folder in place. Failed automatic builds back off for an hour. If a T3 change prevents loading the previous build, use **View → Restore Bundled Frontend**.
+
+**Manual refresh** works without the helper. Quit T3 and rerun the launcher for the same app. Keep the same trusted path. If T3 moved or reset the frontend preference, select the new folder again.
+
+**Manage checks** using the launcher from the extracted directory. Supply the installation path used during setup. For example, on macOS run `./T3DotCode.command --follow "/Applications/T3 Code.app"` or `./T3DotCode.command --unfollow "/Applications/T3 Code.app"`. On Windows use `T3DotCode.cmd --follow "C:\Apps\T3 Code"` or replace `--follow` with `--unfollow`. To update the add-on itself, disable the old helper, download the new ZIP, then rerun setup.
+
+**Removal** — Disable any checks before deleting the runtime. Restore the bundled frontend in each app. You can then delete the extracted ZIP folder and generated `.t3dotcode` folder. T3 keeps its projects and browser data.
 
 ## ChatGPT sign-in and privacy
 

@@ -36,7 +36,7 @@ jobs:
         run: |
           $root = Join-Path $HOME '.t3dotcode'
           $node = if ($IsWindows) { Get-Item "$root/node-v*/node.exe" } else { Get-Item "$root/node-v*/bin/node" }
-          & $node.FullName --test tests/installed.test.mjs
+          & $node.FullName --test tests/installed.test.mjs tests/updates.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dist = Get-Item "$root/frontends/${{ matrix.version }}-*/index.html" -ErrorAction Stop
           if (-not (Select-String -Path "$($dist.Directory.FullName)/assets/*.js" -Pattern 't3dotcode.connected' -SimpleMatch -Quiet)) {

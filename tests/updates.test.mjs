@@ -1,0 +1,109 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { publish, installedVersion, installFolder, isRunning } from "../scripts/updates.mjs";
+import { agent, taskArguments } from "../scripts/follow.mjs";
+function fixture(t) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "T3 test ")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const app = { path: join(base, "T3 Code.app"), version: "0.1.17", supported: true };
+  const make = (version) => {
+    const dir = join(base, "cache", version);
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    writeFileSync(join(dir, "index.html"), '<script src="/assets/entry.js"></script>');
+    writeFileSync(join(dir, "assets/entry.js"), "t3dotcode.connected " + version);
+    return dir;
+  };
+  const args = { base, app, running: () => false, inspect: () => app, target: make(app.version) };
+  return { args, make, app, base };
+}
+test("a real path survives upgrade and downgrade, with the previous files intact", (t) => {
+  const { args, make, app, base } = fixture(t);
+  const old = publish(args);
+  assert.equal(old.state, "installed");
+  assert.equal(publish(args).state, "current");
+  assert.notEqual(
+    installFolder(base, { path: app.path.replace(".app", " (Nightly).app") }),
+    old.live,
+  );
+  const previous = args.target;
+  app.version = "0.1.18";
+  args.target = make(app.version);
+  const updated = publish(args);
+  assert.equal(realpathSync(updated.live), old.live);
+  assert.equal(installedVersion(old.live).version, "0.1.18");
+  assert.equal(installedVersion(updated.backup).version, "0.1.17");
+  app.version = "0.1.17";
+  args.target = previous;
+  assert.equal(publish(args).state, "installed");
+  assert.equal(installedVersion(old.live).version, "0.1.17");
+});
+test("an open app and a second upstream update both prevent switching", (t) => {
+  const { args, make, app } = fixture(t);
+  const { live } = publish(args);
+  app.version = "0.1.19-nightly.20261221.1";
+  args.target = make(app.version);
+  assert.equal(publish({ ...args, running: () => true }).state, "pending");
+  let n = 0;
+  assert.equal(publish({ ...args, running: () => ++n === 2 }).state, "pending");
+  assert.throws(
+    () => publish({ ...args, inspect: () => ({ ...app, version: "0.1.20" }) }),
+    /changed during/,
+  );
+  assert.equal(installedVersion(live).version, "0.1.17");
+});
+test("missing assets, missing bridge and unrelated folders never replace a trusted build", (t) => {
+  const { args, make, app, base } = fixture(t);
+  const { live } = publish(args);
+  app.version = "0.1.19";
+  args.target = make(app.version);
+  const script = join(args.target, "assets", "entry.js");
+  writeFileSync(script, "broken");
+  assert.throws(() => publish(args), /missing the Dot bridge/);
+  rmSync(script);
+  assert.throws(() => publish(args), /Incomplete/);
+  assert.equal(installedVersion(live).version, "0.1.17");
+  const other = join(base, "other");
+  mkdirSync(other);
+  writeFileSync(join(other, "index.html"), "personal");
+  assert.throws(() => publish({ ...args, live: other }), /unrelated/);
+  assert.equal(readFileSync(join(other, "index.html"), "utf8"), "personal");
+});
+test("identifies the selected installation only, including paths with spaces", () => {
+  const mac = { path: "/Applications/T3 Code.app" };
+  const win = { path: "C:\\Apps\\T3 Code" };
+  assert.equal(
+    isRunning(mac, "darwin", () => "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code"),
+    false,
+  );
+  assert.equal(
+    isRunning(mac, "darwin", () => "/Applications/T3 Code.app/Contents/MacOS/T3 Code"),
+    true,
+  );
+  assert.equal(
+    isRunning(win, "win32", () => "C:\\Apps\\T3 CODE\\T3 Code.exe\r\n"),
+    true,
+  );
+  assert.equal(
+    isRunning(win, "win32", () => "C:\\Apps\\T3 Code (Beta)\\T3 Code.exe"),
+    false,
+  );
+  assert.throws(
+    () =>
+      isRunning(win, "win32", () => {
+        throw Error("Process check failed");
+      }),
+    /Process check failed/,
+  );
+});
+test("per-user launch definitions preserve spaces and reserve a limited interactive Windows task", () => {
+  const xml = agent("test", "/A & B/node", "/Application Support/setup.mjs", "/C/errors.log");
+  assert.match(xml, /A &amp; B/);
+  assert.match(xml, /<integer>600<\/integer>/);
+  const args = taskArguments("test", "C:\\A B\\node.exe", "C:\\Foo Bar\\setup.mjs");
+  assert.equal(args.at(-1), '"C:\\A B\\node.exe" "C:\\Foo Bar\\setup.mjs" --refresh');
+  assert.ok(args.includes("LIMITED") && args.includes("/IT"));
+  assert.throws(() => taskArguments("test", "%unsafe%", "script"), /Unsupported/);
+});

@@ -17,6 +17,8 @@ import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
 import { join, dirname, resolve, delimiter } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { installedVersion, installFolder, publish, installKey, isRunning } from "./updates.mjs";
+import { manage } from "./follow.mjs";
 import { build } from "./build.mjs";
 import { kit, overlay } from "./overlay.mjs";
 import { detect, inspectApp, versionPattern } from "./detect.mjs";
@@ -87,7 +89,9 @@ function fingerprint() {
 }
 
 async function choose() {
-  const input = process.argv[2];
+  const input = ["--follow", "--unfollow"].includes(process.argv[2])
+    ? process.argv[3]
+    : process.argv[2];
   if (input === "--list") {
     for (const app of detect())
       console.log(
@@ -138,7 +142,7 @@ async function choose() {
       "This build lacks View → Use Custom Frontend or browser support. Your app is unchanged.",
     );
   console.log("Selected", app.path);
-  return app.version;
+  return app;
 }
 
 async function resolveRelease(version) {
@@ -170,12 +174,58 @@ async function resolveRelease(version) {
 async function setup() {
   if (process.versions.node !== "26.14.0")
     throw Error("Use the supplied launcher with Node 26.14.0.");
-  const version = await choose();
-  if (!version) return;
+  const command = process.argv[2];
+  const refresh = command === "--refresh";
+  const config = refresh ? JSON.parse(readFileSync(join(kit, "follow.json"), "utf8")) : null;
+  if (command === "--unfollow" && process.argv[3]) {
+    // Removal remains available if the host was uninstalled.
+    let path = resolve(process.argv[3]);
+    if (/\.exe$/i.test(path)) path = dirname(path);
+    return manage(base, { path }, false);
+  }
+  const choice = refresh ? inspectApp(config.path) : await choose();
+  if (!choice) return;
+  const app = typeof choice === "string" ? null : choice;
+  if (!app && ["--follow", "--unfollow"].includes(command))
+    throw Error("Choose an installed application to track.");
+  if (app && !app.supported)
+    throw Error("T3 is missing custom frontend support. The last working build was kept.");
+  if (command === "--unfollow") return manage(base, app, false);
+  const version = app ? app.version : choice;
+  const live = app ? config?.live || installFolder(base, app) : null;
+  if (refresh) {
+    const current = installedVersion(live);
+    if (current && current.install !== installKey(app.path))
+      throw Error("The saved installation changed.");
+    if (
+      (current?.version ?? config.originalVersion) === version &&
+      existsSync(join(live, "index.html"))
+    ) {
+      console.log("T3DotCode is current for", version);
+      return;
+    }
+  }
+  const stateFile = join(kit, "last-check.json");
+  const record = (state) => {
+    if (refresh)
+      writeFileSync(stateFile, JSON.stringify({ version, state, at: new Date().toISOString() }), {
+        mode: 0o600,
+      });
+  };
+  if (refresh && existsSync(stateFile)) {
+    const last = JSON.parse(readFileSync(stateFile, "utf8"));
+    if (last.version === version) {
+      if (last.state === "pending" && isRunning(app)) return;
+      if (last.state === "building" && Date.now() - Date.parse(last.at) < 3600000) return;
+    }
+  }
+  // Failed unattended builds get a one-hour cooldown, preventing repeated
+  // downloads or builds when a tag or a compatible source patch is missing.
+  record("building");
   const release = await resolveRelease(version);
   const root = join(base, "frontends");
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const target = join(root, version + "-" + fingerprint());
+  let target = join(root, version + "-" + fingerprint());
   if (!existsSync(join(target, "index.html"))) {
     const temp = mkdtempSync(join(base, "work-"));
     try {
@@ -232,8 +282,25 @@ async function setup() {
   }
   if (readFileSync(join(target, ".upstream"), "utf8") !== release.commit)
     throw Error("Upstream commit mismatch.");
+  if (app) {
+    const result = publish({ base, app, target, live, adoptHash: config?.adoptHash });
+    target = result.live;
+    record(result.state);
+    if (result.backup) console.log("Previous build retained at", result.backup);
+    if (command === "--follow") manage(base, app, true);
+    if (result.state === "pending") {
+      console.log(
+        "Matching build is ready. Quit T3, then",
+        refresh || command === "--follow"
+          ? "allow up to ten minutes for activation."
+          : "rerun setup to activate it at the same path.",
+      );
+      return;
+    }
+    if (refresh) return;
+  }
   console.log("\nReady for T3 Code", version, "\n\n" + target + "\n");
-  console.log("Save drafts. In this version of T3 Code, open View → Use Custom Frontend…");
+  console.log("Only on first setup, save drafts and open View → Use Custom Frontend…");
   console.log("Paste the folder path above. Choose Trust and Use only if you trust this code.");
   console.log(
     "A custom frontend has full T3 permissions. To undo, choose View → Restore Bundled Frontend.",
@@ -241,6 +308,19 @@ async function setup() {
   if (process.stdin.isTTY && !process.argv[2]) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
+      if (app && !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))) {
+        console.log(
+          "Optional per-user helper checks T3 every 10 minutes. It downloads and builds exact official release tags, including future untested versions. It switches only with T3 closed.",
+        );
+        const enable = await rl.question("Enable automatic T3 compatibility updates? [y/N] ");
+        if (["y", "yes"].includes(enable.trim().toLowerCase())) {
+          try {
+            manage(base, app, true);
+          } catch (error) {
+            console.error("Automatic checks could not be enabled.", error.message);
+          }
+        }
+      }
       const answer = await rl.question("Copy the folder path to your clipboard? [Y/n] ");
       if (["", "y", "yes"].includes(answer.trim().toLowerCase())) {
         execFileSync(win ? "clip.exe" : "/usr/bin/pbcopy", [], {

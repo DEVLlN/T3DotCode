@@ -1,0 +1,1080 @@
+import { useGT, T } from "gt-react";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { observeResize } from "~/lib/observeResize";
+import {
+  reconcileDotMessages,
+  type DotAttachment,
+  type DotMessage,
+  type LocalSend,
+} from "./dotDelivery";
+import { DotMessageActions } from "./DotMessageActions";
+import { DotCallCard } from "./DotCallCard";
+import { DotReply } from "./DotReply";
+import { DotAttachmentCard } from "./DotAttachments";
+import { DotComputerPreview } from "./DotComputerPreview";
+import { DotComposer } from "./DotComposer";
+import {
+  DotIcon,
+  clearDotProfile,
+  updateDotProfile,
+  useDotIdentity,
+  type DotProfile,
+} from "./DotIdentity";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Maximize2, PanelRightOpen, Ellipsis, X, Reply, Monitor } from "lucide-react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
+import { isElectron } from "~/env";
+import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
+import { Button } from "./ui/button";
+import { SidebarTrigger } from "./ui/sidebar";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
+import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
+import { useDotPanel } from "./useDotPanel";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+
+const dotClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const dotDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+// Source dividers include the ChatGPT locale. The first loaded row can be in
+// the middle of a group, so use its actual send time when the divider is absent.
+function startsGroup(message: DotMessage, previous?: DotMessage) {
+  if (message.timestamp) return true;
+  if (!message.createdAt) return false;
+  return (
+    !previous?.createdAt ||
+    Date.parse(message.createdAt) - Date.parse(previous.createdAt) > 30 * 60_000
+  );
+}
+
+function DotTimestamp({ message }: { message: DotMessage }) {
+  const gt = useGT();
+  const now = useNowMinute();
+  let label = message.timestamp;
+  if (!label && message.createdAt) {
+    const date = new Date(message.createdAt);
+    if (!Number.isFinite(date.getTime())) return null;
+    const today = new Date(`${now}:00Z`);
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const time = dotClock.format(date);
+    label =
+      date.toDateString() === today.toDateString()
+        ? gt`Today ${time}`
+        : date.toDateString() === yesterday.toDateString()
+          ? gt`Yesterday ${time}`
+          : dotDate.format(date) + " " + time;
+  }
+  return (
+    <time
+      data-slot="dot-timestamp"
+      dateTime={message.createdAt}
+      className="-mb-2 self-center text-center text-xs text-muted-foreground tabular-nums"
+    >
+      {label}
+    </time>
+  );
+}
+
+type DotFile = { name: string; type: string; data: string };
+async function encodeFile(file: File): Promise<DotFile> {
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  return { name: file.name, type: file.type, data };
+}
+type Snapshot = DotProfile & {
+  activity?: { kind: "typing" | "working"; label?: string } | null;
+  refreshing?: boolean;
+  hasDraft?: boolean;
+  reviewingDraft?: boolean;
+  calling?: boolean;
+  saveFailed?: boolean;
+  chrome?: boolean;
+  controls?: boolean;
+  uploads?: boolean;
+} & (
+    | { state: "ready"; room: string; messages: DotMessage[] }
+    | {
+        state:
+          | "login"
+          | "offline"
+          | "error"
+          | "stalled"
+          | "loading"
+          | "google"
+          | "blocked"
+          | "waiting"
+          | "unavailable";
+      }
+  );
+declare global {
+  interface Window {
+    dotChat?: {
+      watchActivity?: (room: string) => Promise<boolean>;
+      read: (local?: boolean) => Promise<Snapshot>;
+      view?: (
+        action: "login" | "retry" | "close" | "prepare" | "hide",
+      ) => Promise<{ state: string }>;
+      computer?: (
+        room: string,
+        action: "frame" | "control" | "open" | "close",
+      ) => Promise<
+        { state: "preview"; src: string } | { state: "interactive" | "paused" | "viewer" } | null
+      >;
+      control?: (
+        action: "hangup" | "call" | "attach" | "dictate" | "computer" | "draft",
+        room: string,
+      ) => Promise<{ state: string }>;
+      react?: (room: string, id: string, emoji: string, remove: boolean) => Promise<boolean>;
+      passwords?: (room: string, id: string, action: "settings" | "connect") => Promise<boolean>;
+      transcript?: (room: string, id: string, index: number) => Promise<boolean>;
+      preview?: (room: string, id: string, index: number) => Promise<string | null>;
+      connect?: () => Promise<Snapshot>;
+      send: (
+        message: string,
+        room: string,
+        chrome?: boolean,
+        files?: DotFile[],
+        replyId?: string,
+      ) => Promise<{ state: "busy" | "draft" | "not-sent" | "review" | "submitted" | "accepted" }>;
+    };
+  }
+}
+
+export function DotConversation() {
+  const gt = useGT();
+  const full = useLocation({ select: (l) => l.pathname === "/dot" });
+  const navigate = useNavigate();
+  const back = useNavigateToMainApp();
+  const [opened, setOpened] = useState(full);
+  const [wasFull, setWasFull] = useState(full);
+  if (full !== wasFull) {
+    setWasFull(full);
+    if (full) setOpened(true);
+  }
+  const visible = full || opened;
+  const panel = useDotPanel(full);
+  const [draft, setDraft] = useState("");
+  const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
+  const [notice, setNotice] = useState("");
+  const [blockedRoom, setBlockedRoom] = useState<string | null>(null);
+  const [review, setReview] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [computerRoom, setComputerRoom] = useState<string | null>(null);
+  const activeComputer = useRef<string | null>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [reply, setReply] = useState<{
+    room: string;
+    id: string;
+    author: string;
+    text: string;
+  } | null>(null);
+  const [reacting, setReacting] = useState(false);
+  const [sentReplies, setSentReplies] = useState<
+    { room: string; id: string; target: NonNullable<DotMessage["replyTo"]> }[]
+  >([]);
+  const pending = useRef<LocalSend | null>(null);
+  const [outbox, setOutbox] = useState<LocalSend[]>([]);
+  const [sentFiles, setSentFiles] = useState<
+    { room: string; id: string; files: DotAttachment[] }[]
+  >([]);
+  const nextId = useRef(0);
+  const [files, setFiles] = useState<File[]>([]);
+  const fileRoom = useRef("");
+  function pickFiles(items: FileList) {
+    if (
+      snapshot.state !== "ready" ||
+      !snapshot.uploads ||
+      sending ||
+      pending.current ||
+      !items.length
+    )
+      return;
+    const next = [...files, ...Array.from(items)];
+    if (new Set(next.map((f) => f.name)).size !== next.length) {
+      setNotice(gt`Choose files with distinct names.`);
+      return;
+    }
+    if (
+      next.length > 5 ||
+      next.some((f) => !f.size) ||
+      next.reduce((sum, f) => sum + f.size, 0) > 10 * 1024 * 1024
+    ) {
+      setNotice(gt`Choose up to five nonempty files totaling 10 MB.`);
+      return;
+    }
+    if (files.length && fileRoom.current !== snapshot.room) {
+      setNotice(gt`Remove files from the previous conversation first.`);
+      return;
+    }
+    fileRoom.current = snapshot.room;
+    setFiles(next);
+    setNotice("");
+  }
+  const feed = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const bridge = window.dotChat;
+  const { name } = useDotIdentity();
+  const direct = !!bridge?.view;
+  const connectionRevision = useRef(0);
+  function releaseComposer(request: LocalSend) {
+    if (pending.current !== request) return;
+    pending.current = null;
+    setReview(false);
+    setFiles([]);
+    setReply(null);
+    setDraft((old) => (old === request.message.text ? "" : old));
+    setNotice("");
+    setSending(false);
+  }
+
+  const confirmDelivery = useEffectEvent((value: Snapshot) => {
+    if (value.state !== "ready" || !outbox.length) return;
+    const { outbox: remaining, settled } = reconcileDotMessages(value.room, value.messages, outbox);
+    // Dot can omit the reference when a reply follows the original immediately.
+    const replies = outbox.flatMap(({ message, room }) => {
+      const echo = settled.get(message.id);
+      return echo && echo.delivery !== "issue" && message.replyTo
+        ? [{ room, id: echo.id, target: message.replyTo }]
+        : [];
+    });
+    if (replies.length)
+      setSentReplies((older) =>
+        [...replies, ...older.filter((entry) => entry.room === value.room)].slice(0, 150),
+      );
+    // ChatGPT can replace the upload with a generic image label. Keep the
+    // original names and recent local previews only in this session.
+    const confirmed = outbox.flatMap(({ message, room }) => {
+      const echo = settled.get(message.id);
+      return echo && message.attachments?.length && echo.delivery !== "issue"
+        ? [{ room, id: echo.id, files: message.attachments }]
+        : [];
+    });
+    if (confirmed.length)
+      setSentFiles((older) => {
+        let bytes = 0;
+        return [...confirmed.toReversed(), ...older.filter((entry) => entry.room === value.room)]
+          .slice(0, 150)
+          .map((entry) => ({
+            ...entry,
+            files: entry.files.map((file) => {
+              bytes += file.local?.size ?? 0;
+              return bytes <= 20 * 1024 * 1024 ? file : { name: file.name, image: !!file.image };
+            }),
+          }));
+      });
+    if (remaining.length !== outbox.length) setOutbox(remaining);
+    const request = pending.current;
+    if (!request) return;
+    const echo = settled.get(request.message.id);
+    if (echo?.delivery === "issue") {
+      pending.current = null;
+      setSending(false);
+      setReview(true);
+      setNotice(gt`Check the message before sending it again. Your draft is still here.`);
+    } else if (echo) releaseComposer(request);
+  });
+
+  // Only prewarm sessions that have already connected on this device.
+  const prepareOnStart = useRef(true);
+  const [reconnecting, setReconnecting] = useState(false);
+  async function reconnect() {
+    connectionRevision.current++;
+    setReconnecting(true);
+    setSnapshot({ state: "loading" });
+    try {
+      await bridge?.view?.("retry");
+    } catch {
+      setSnapshot({ state: "error" });
+    } finally {
+      setReconnecting(false);
+    }
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the desktop session startup timer and the visible transcript polling lifecycle.
+  useEffect(() => {
+    if (!visible && direct && bridge?.view && prepareOnStart.current) {
+      const prepare = setTimeout(() => {
+        prepareOnStart.current = false;
+        void bridge.view?.("prepare").catch(() => {});
+      }, 1500);
+      return () => clearTimeout(prepare);
+    }
+    prepareOnStart.current = false;
+    if (!visible || !bridge || reconnecting) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    let readNumber = 0;
+    const started = performance.now();
+    async function refresh() {
+      const currentRead = ++readNumber;
+      const revision = connectionRevision.current;
+      const value = await bridge!.read(direct).catch(() => ({ state: "error" }) as const);
+      if (!active) return;
+      if (revision !== connectionRevision.current) {
+        timer = setTimeout(refresh, 300);
+        return;
+      }
+      if (value.state === "ready") updateDotProfile(value);
+      else if (value.state === "login" || value.state === "google") clearDotProfile();
+      // Only a live computer-use indicator can raise the player. A dismissal
+      // lasts through repeated reads of the same activity.
+      if (direct && value.state === "ready" && !value.refreshing && !sending) {
+        const usingComputer =
+          value.activity?.kind === "working" &&
+          /^(?:using|controlling|opening|working on) (?:the |a |my |your |its |cloud )*(?:computer|browser)\b/i.test(
+            value.activity.label ?? "",
+          );
+        if (usingComputer && activeComputer.current !== value.room && bridge?.computer)
+          setComputerRoom(value.room);
+        activeComputer.current = usingComputer ? value.room : null;
+      }
+      confirmDelivery(value);
+      setSnapshot((previous) => {
+        if (direct && value.state === "loading" && previous.state === "ready") {
+          return previous.refreshing ? previous : { ...previous, refreshing: true };
+        }
+        return JSON.stringify(previous) === JSON.stringify(value) ? previous : value;
+      });
+      // Check rapidly only while opening. Back off while waiting for a slow
+      // network, and leave the steady-state transcript cadence unchanged.
+      const opening =
+        direct &&
+        (value.state === "loading" ||
+          (value.state === "ready" &&
+            !value.messages.length &&
+            performance.now() - started < 3500));
+      if (!opening) attempts = 0;
+      const delay = opening
+        ? Math.min(750, 100 + 75 * attempts++)
+        : value.state === "ready"
+          ? sending
+            ? 350
+            : 1500
+          : 2500;
+      timer = setTimeout(refresh, delay);
+      if (direct && value.state === "ready" && !value.calling && bridge?.watchActivity) {
+        // Let the normal timer handle missing/expired observers. A stale
+        // callback from before a route or account change cannot restart it.
+        void bridge
+          .watchActivity(value.room)
+          .then((changed) => {
+            if (
+              !active ||
+              !changed ||
+              currentRead !== readNumber ||
+              revision !== connectionRevision.current
+            )
+              return;
+            clearTimeout(timer);
+            timer = setTimeout(refresh, 30);
+          })
+          .catch(() => {});
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [visible, bridge, direct, sending, reconnecting]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pin the DOM scroller to the newest message after layout or content changes.
+  useEffect(() => {
+    const el = feed.current;
+    if (!visible || !el || !el.firstElementChild) return;
+    return observeResize([el, el.firstElementChild], () => {
+      if (follow.current) el.scrollTop = el.scrollHeight;
+    });
+  }, [visible]);
+
+  async function control(action: "attach" | "call" | "dictate" | "hangup") {
+    if (!bridge || snapshot.state !== "ready" || connecting || sending) return;
+    if (direct && bridge.control) {
+      setConnecting(true);
+      connectionRevision.current++;
+      try {
+        const result = await bridge.control(action, snapshot.room);
+        if (result.state === "opened" || result.state === "ended") {
+          setSnapshot({ ...snapshot, calling: result.state === "opened" });
+          setNotice("");
+        } else setNotice(gt`The voice call couldn’t start. Check microphone access and try again.`);
+      } catch {
+        setNotice(gt`Couldn’t change the call. Close Dot to end microphone access.`);
+      } finally {
+        connectionRevision.current++;
+        setConnecting(false);
+      }
+      return;
+    }
+  }
+  async function react(message: DotMessage, emoji: string) {
+    if (!direct || !bridge?.react || sending || reacting || snapshot.state !== "ready") return;
+    setReacting(true);
+    setNotice("");
+    try {
+      const changed = await bridge
+        .react(snapshot.room, message.id, emoji, message.ownReaction === emoji)
+        .catch(() => false);
+      if (!changed)
+        setNotice(
+          gt`ChatGPT couldn’t confirm that reaction. Check the message before trying again.`,
+        );
+    } finally {
+      setReacting(false);
+    }
+  }
+  async function send(text: string) {
+    if (
+      !bridge ||
+      snapshot.state !== "ready" ||
+      snapshot.refreshing ||
+      (!text.trim() && !files.length) ||
+      sending ||
+      pending.current ||
+      connecting
+    )
+      return;
+    if (files.length && (fileRoom.current !== snapshot.room || !snapshot.uploads)) {
+      setNotice(gt`The conversation changed. Remove the files and select them again.`);
+      return;
+    }
+    if (
+      reply &&
+      (!direct ||
+        reply.room !== snapshot.room ||
+        !snapshot.messages.some((m) => m.id === reply.id && m.canReply))
+    ) {
+      setNotice(
+        gt`The original message is unavailable. Cancel the reply or choose another message.`,
+      );
+      return;
+    }
+    const request: LocalSend = {
+      room: snapshot.room,
+      message: {
+        id: "t3-local-" + ++nextId.current,
+        text,
+        self: true,
+        ...(reply && { replyTo: { id: reply.id, text: reply.text } }),
+        attachment: files.length > 0,
+        ...(files.length && {
+          attachments: files.map((file) => ({
+            name: file.name,
+            ...(/^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(file.type) && {
+              local: file,
+              image: true,
+            }),
+          })),
+        }),
+        delivery: "pending",
+      },
+      before: new Set(snapshot.messages.map((m) => m.id)),
+    };
+    setBlockedRoom(null);
+    pending.current = request;
+    setOutbox((previous) => [...previous.slice(-149), request]);
+    const removePlaceholder = () =>
+      setOutbox((previous) => previous.filter((item) => item.message.id !== request.message.id));
+    setSending(true);
+    follow.current = true;
+    setNotice("");
+    let encoded: DotFile[];
+    try {
+      encoded = await Promise.all(files.map(encodeFile));
+    } catch {
+      removePlaceholder();
+      setNotice(gt`Couldn’t read these files. Select them again.`);
+      pending.current = null;
+      setSending(false);
+      return;
+    }
+    const result = await (
+      reply
+        ? bridge.send(text, snapshot.room, false, encoded, reply.id)
+        : encoded.length
+          ? bridge.send(text, snapshot.room, !!snapshot.chrome, encoded)
+          : snapshot.chrome
+            ? bridge.send(text, snapshot.room, true)
+            : bridge.send(text, snapshot.room)
+    ).catch(() => ({ state: "review" }));
+    if (pending.current !== request) return;
+    if (result.state === "accepted") {
+      setOutbox((previous) =>
+        previous.map((item) =>
+          item.message.id === request.message.id
+            ? { ...item, message: { ...item.message, delivery: "accepted" } }
+            : item,
+        ),
+      );
+      releaseComposer(request);
+      return;
+    }
+    if (result.state === "not-sent" || result.state === "draft" || result.state === "busy") {
+      // The bridge stopped before clicking Send. There is no delivery to
+      // confirm, and displaying a failed outgoing bubble would be misleading.
+      removePlaceholder();
+      pending.current = null;
+      setSending(false);
+      if (result.state !== "busy" && direct) setBlockedRoom(snapshot.room);
+      setNotice(
+        result.state === "draft"
+          ? gt`Not sent. ChatGPT already has an unfinished draft.`
+          : result.state === "not-sent"
+            ? gt`Not sent. ChatGPT couldn’t prepare the message. Your draft is still here.`
+            : reply
+              ? gt`ChatGPT couldn’t start that reply. Your draft is still here.`
+              : gt`Dot is busy or has an unsent draft. Your message is still here.`,
+      );
+      return;
+    }
+    function uncertain() {
+      if (pending.current !== request) return;
+      // Keep matching late echoes, but show just the editable draft while
+      // delivery is uncertain. Never retry a click automatically.
+      setOutbox((previous) =>
+        previous.map((item) =>
+          item.message.id === request.message.id ? { ...item, awaitingReview: true } : item,
+        ),
+      );
+      setSending(false);
+      setReview(true);
+      setNotice(gt`Delivery is uncertain. Check the conversation before sending again.`);
+    }
+    if (result.state === "submitted") setTimeout(uncertain, 12000);
+    else uncertain();
+  }
+  if (!visible) return null;
+  const ready = snapshot.state === "ready" && !snapshot.refreshing;
+  const activity = ready && !snapshot.calling ? snapshot.activity : null;
+  const activityText = activity?.kind === "typing" ? gt`Typing` : activity?.label || gt`Working`;
+  const room = snapshot.state === "ready" ? snapshot.room : "";
+  const computerOpen = !!room && direct && computerRoom === room;
+  const savedDraft =
+    direct &&
+    ready &&
+    !sending &&
+    !review &&
+    !snapshot.calling &&
+    !snapshot.reviewingDraft &&
+    snapshot.hasDraft;
+  const passwords = direct ? bridge?.passwords : undefined;
+  const messages =
+    snapshot.state === "ready"
+      ? reconcileDotMessages(snapshot.room, snapshot.messages, outbox).rows.map((message) => {
+          if (!message.self) return message;
+          const quote =
+            !message.replyTo &&
+            sentReplies.find((entry) => entry.room === room && entry.id === message.id);
+          if (quote) message = { ...message, replyTo: quote.target };
+          if (!message.attachment) return message;
+          const sent = sentFiles.find((entry) => entry.room === room && entry.id === message.id);
+          return sent ? { ...message, attachments: sent.files } : message;
+        })
+      : [];
+
+  return (
+    <section
+      aria-label={gt`ChatGPT Dot conversation`}
+      data-view={full ? "thread" : "sidebar"}
+      ref={panel.ref}
+      style={panel.style}
+      className={
+        full
+          ? "flex min-w-0 flex-1 flex-col h-dvh bg-background"
+          : "relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
+      }
+    >
+      {!full && (
+        <RightPanelResizeHandle
+          className="-left-1.5 w-2 max-md:hidden [-webkit-app-region:no-drag] [&>span]:left-1.5"
+          handlers={panel.handlers}
+          label={gt`Resize Dot panel`}
+          tabIndex={0}
+          aria-valuenow={panel.width}
+          aria-valuemin={panel.minWidth}
+          aria-valuemax={panel.maxWidth}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const delta = event.shiftKey ? 64 : 16;
+            switch (event.key) {
+              case "ArrowLeft":
+                panel.setWidth(panel.width + delta);
+                break;
+              case "ArrowRight":
+                panel.setWidth(panel.width - delta);
+                break;
+              case "Home":
+                panel.setWidth(panel.minWidth);
+                break;
+              case "End":
+                panel.setWidth(panel.maxWidth);
+                break;
+              default:
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        />
+      )}
+      <WorkspacePageHeader
+        electron={isElectron}
+        className={
+          full ? "gap-2 border-b border-border/50" : "gap-2 border-b border-border/50 pl-3! pr-2"
+        }
+      >
+        {full && <SidebarTrigger />}
+        <DotIcon className="size-6 shrink-0" />
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name || gt`ChatGPT Dot`}</h1>
+        <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
+          {direct && ready && bridge?.control && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={computerOpen ? gt`Close Dot computer` : gt`Open Dot computer`}
+              aria-pressed={computerOpen}
+              title={computerOpen ? gt`Close Dot computer` : gt`Open Dot computer`}
+              disabled={!computerOpen && (sending || connecting)}
+              onClick={() => setComputerRoom(computerOpen ? null : room)}
+            >
+              <Monitor />
+            </Button>
+          )}
+          {direct && (
+            <Menu>
+              <MenuTrigger
+                render={<Button variant="ghost" size="icon-sm" />}
+                aria-label={gt`Dot options`}
+                title={gt`Dot options`}
+              >
+                <Ellipsis />
+              </MenuTrigger>
+              <MenuPopup align="end" width="content">
+                {direct && (
+                  <MenuItem
+                    disabled={sending || connecting || snapshot.calling}
+                    onClick={reconnect}
+                  >
+                    <T>Reconnect</T>
+                  </MenuItem>
+                )}
+              </MenuPopup>
+            </Menu>
+          )}
+          {full ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={gt`Move to sidebar`}
+              aria-label={gt`Move to sidebar`}
+              onClick={() => void back()}
+            >
+              <PanelRightOpen />
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={gt`Open as thread`}
+              aria-label={gt`Open as thread`}
+              onClick={() => void navigate({ to: "/dot" })}
+            >
+              <Maximize2 />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={gt`Close Dot`}
+            aria-label={gt`Close Dot`}
+            onClick={() => {
+              if (direct) {
+                void bridge?.view?.("hide").catch(() => {});
+                setSnapshot((previous) =>
+                  previous.state === "ready" && !previous.calling
+                    ? { ...previous, refreshing: true }
+                    : { state: "loading" },
+                );
+              }
+              setComputerRoom(null);
+              setOpened(false);
+              if (full) void back();
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      </WorkspacePageHeader>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={feed}
+          role="log"
+          aria-label={gt`Dot messages`}
+          onScroll={(e) => {
+            const t = e.currentTarget;
+            follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 scrollbar-gutter-both"
+        >
+          <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col gap-5 py-6">
+            {snapshot.state === "ready" ? (
+              messages.length ? (
+                messages.map((m, rowIndex) => {
+                  const previous = messages[rowIndex - 1];
+                  const divider = startsGroup(m, previous);
+                  const grouped =
+                    !divider &&
+                    m.self &&
+                    previous?.self &&
+                    previous.calls?.length &&
+                    !previous.receipt &&
+                    !m.reactions?.length;
+                  return (
+                    <Fragment key={m.id}>
+                      {divider && <DotTimestamp message={m} />}
+                      <div
+                        data-dot-message-id={m.id}
+                        className={
+                          m.self
+                            ? "flex min-w-0 max-w-[80%] flex-col items-end self-end" +
+                              (grouped ? " -mt-4" : "")
+                            : "min-w-0 max-w-full self-start"
+                        }
+                      >
+                        <div
+                          className={
+                            m.self
+                              ? "group/dot flex max-w-full flex-row-reverse items-start gap-2"
+                              : "group/dot flex max-w-full items-start gap-2"
+                          }
+                        >
+                          <div className="relative min-w-0 max-w-full">
+                            {m.replyTo && (
+                              <div
+                                data-slot="dot-quote"
+                                className="mb-1 flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground"
+                              >
+                                <Reply className="size-3 shrink-0" />
+                                <span className="truncate">
+                                  {messages.find((other) => other.id === m.replyTo?.id)?.text ||
+                                    m.replyTo.text ||
+                                    gt`Attachment`}
+                                </span>
+                              </div>
+                            )}
+                            {m.reactions?.length ? (
+                              <div
+                                data-slot="dot-reactions"
+                                role="group"
+                                aria-label={gt`Reactions`}
+                                className={
+                                  m.self && m.reactions.length === 1
+                                    ? "absolute -top-3 -left-2.5 z-10"
+                                    : "relative z-10 mb-1 flex flex-wrap gap-1"
+                                }
+                              >
+                                <span className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-muted px-1 text-sm leading-none ring-2 ring-background">
+                                  {m.reactions.join(" ")}
+                                </span>
+                              </div>
+                            ) : null}
+                            <div
+                              data-user-message-bubble={m.self ? "" : undefined}
+                              className={
+                                m.calls?.length
+                                  ? "flex min-w-0 max-w-full flex-col gap-2"
+                                  : m.self
+                                    ? "rounded-2xl bg-message p-3 text-message-foreground"
+                                    : undefined
+                              }
+                            >
+                              <span className="sr-only">{m.self ? gt`You` : name || gt`Dot`}</span>
+                              {!!m.attachments?.length && (
+                                <div className="flex max-w-full flex-wrap gap-2 not-last:mb-1">
+                                  {m.attachments.map((file, index) => (
+                                    <DotAttachmentCard
+                                      key={JSON.stringify([
+                                        room,
+                                        m.id,
+                                        index,
+                                        file.name,
+                                        file.image,
+                                      ])}
+                                      file={file}
+                                      id={m.id}
+                                      index={index}
+                                      room={room}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                              {m.calls?.length ? (
+                                m.calls.map((call, index) => (
+                                  <DotCallCard
+                                    key={JSON.stringify([room, m.id, index, call.label])}
+                                    call={call}
+                                    open={
+                                      direct && bridge?.transcript && ready
+                                        ? () => bridge.transcript!(room, m.id, index)
+                                        : undefined
+                                    }
+                                  />
+                                ))
+                              ) : !m.self && m.parts?.length ? (
+                                <DotReply
+                                  parts={m.parts}
+                                  openPasswords={
+                                    passwords
+                                      ? (action) => passwords(room, m.id, action)
+                                      : undefined
+                                  }
+                                />
+                              ) : (
+                                (m.text || (m.attachment && !m.attachments?.length)) && (
+                                  <div className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+                                    {m.text || gt`Attachment`}
+                                  </div>
+                                )
+                              )}
+                              {m.delivery && (
+                                <div role="status" className="mt-1 text-right text-xs opacity-75">
+                                  {m.delivery === "issue"
+                                    ? gt`ChatGPT couldn’t confirm this message.`
+                                    : m.delivery === "pending"
+                                      ? gt`Sending…`
+                                      : gt`Submitted to ChatGPT`}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {direct && bridge?.react && (m.canReply || m.canReact) && !m.delivery && (
+                            <DotMessageActions
+                              message={m}
+                              disabled={
+                                !ready ||
+                                sending ||
+                                connecting ||
+                                review ||
+                                reacting ||
+                                !!snapshot.calling
+                              }
+                              onReact={(emoji) => void react(m, emoji)}
+                              onReply={() => {
+                                setReply({
+                                  room,
+                                  id: m.id,
+                                  author: m.self ? gt`You` : name || gt`Dot`,
+                                  text: (
+                                    m.text ||
+                                    m.attachments?.map((file) => file.name).join(", ") ||
+                                    gt`Attachment`
+                                  )
+                                    .replace(/\s+/g, " ")
+                                    .trim()
+                                    .slice(0, 240),
+                                });
+                                setNotice("");
+                                textarea.current?.focus({ preventScroll: true });
+                              }}
+                            />
+                          )}
+                        </div>
+                        {m.self && !m.delivery && m.receipt && (
+                          <div
+                            data-slot="dot-receipt"
+                            className="mt-1.5 pr-2 text-right text-xs text-muted-foreground"
+                          >
+                            {m.receipt}
+                          </div>
+                        )}
+                      </div>
+                    </Fragment>
+                  );
+                })
+              ) : (
+                <div className="m-auto flex flex-col items-center gap-3 text-sm text-muted-foreground">
+                  <DotIcon className="size-12" />
+                  <T>No messages loaded yet.</T>
+                </div>
+              )
+            ) : (
+              <div className="m-auto flex max-w-sm flex-col items-center gap-4 text-center">
+                <DotIcon className="size-14" />
+                {direct ? (
+                  <>
+                    <h2 className="text-lg font-semibold">{name || gt`Dot`}</h2>
+                    {snapshot.state === "loading" ? (
+                      <p role="status" className="text-sm text-muted-foreground">
+                        <T>Loading messages…</T>
+                      </p>
+                    ) : snapshot.state === "login" ? (
+                      <Button disabled={connecting} onClick={() => void bridge?.view?.("login")}>
+                        <T>Sign in to ChatGPT</T>
+                      </Button>
+                    ) : (
+                      <>
+                        <p className="text-sm text-muted-foreground">
+                          {snapshot.state === "google"
+                            ? gt`Google may block embedded sign-in. Try your ChatGPT email and password.`
+                            : snapshot.state === "stalled"
+                              ? gt`ChatGPT is taking longer than usual. Open the sign-in window to check verification.`
+                              : gt`Couldn’t load the conversation.`}
+                        </p>
+                        {(snapshot.state === "stalled" || snapshot.state === "google") && (
+                          <Button onClick={() => void bridge?.view?.("login")}>
+                            <T>Check sign-in</T>
+                          </Button>
+                        )}
+                        <Button onClick={reconnect}>
+                          <T>Retry</T>
+                        </Button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <p>
+                    <T>Open this frontend in the T3 Code desktop app to use Dot.</T>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        {computerOpen && (
+          <DotComputerPreview key={room} room={room} onClose={() => setComputerRoom(null)} />
+        )}
+      </div>
+      <div className="w-full px-4 pb-5">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-slot="dot-activity"
+          className="mx-auto w-full max-w-(--chat-content-max-width)"
+        >
+          {activity && (
+            <div className="mb-2 flex min-w-0 items-center gap-2 px-1 text-sm text-muted-foreground">
+              <DotIcon className="size-5 shrink-0" />
+              <span className="max-w-[35%] truncate font-medium text-foreground">
+                {name || gt`Dot`}
+              </span>
+              <span className="shrink-0"> · </span>
+              <span className="min-w-0 truncate">{activityText}</span>
+              <span aria-hidden="true" className="flex shrink-0 items-center gap-1">
+                {[-400, -200, 0].map((delay) => (
+                  <span
+                    key={delay}
+                    className="size-1 rounded-full bg-current motion-safe:animate-bounce"
+                    style={{ animationDelay: delay + "ms" }}
+                  />
+                ))}
+              </span>
+            </div>
+          )}
+        </div>
+        {snapshot.refreshing && (
+          <div
+            role="status"
+            className="mx-auto mb-1 max-w-(--chat-content-max-width) text-xs text-muted-foreground"
+          >
+            <T>Refreshing messages…</T>
+          </div>
+        )}
+        {snapshot.saveFailed && (
+          <p
+            role="status"
+            className="mx-auto mb-2 max-w-(--chat-content-max-width) text-xs text-muted-foreground"
+          >
+            <T>T3DotCode couldn’t save this session. You may need to sign in again.</T>
+          </p>
+        )}
+        {(notice || savedDraft || review) && (
+          <div
+            role="status"
+            className="mx-auto mb-2 max-w-(--chat-content-max-width) text-xs text-muted-foreground"
+          >
+            <span className="mr-1">
+              {notice ||
+                (review
+                  ? gt`Check the conversation before sending again.`
+                  : gt`ChatGPT has an unfinished draft.`)}
+            </span>
+            {!sending &&
+              !review &&
+              direct &&
+              (savedDraft || blockedRoom === room) &&
+              bridge?.control && (
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  disabled={!ready || connecting}
+                  onClick={async () => {
+                    const result = await bridge.control?.("draft", room).catch(() => null);
+                    if (result?.state !== "opened")
+                      setNotice(gt`Couldn’t open the ChatGPT draft. Reopen Dot and try again.`);
+                    else {
+                      setBlockedRoom(null);
+                      setNotice("");
+                    }
+                  }}
+                >
+                  <T>Review ChatGPT draft</T>
+                </Button>
+              )}
+            {!sending && review && (
+              <Button
+                size="micro"
+                variant="ghost"
+                onClick={() => {
+                  const id = pending.current?.message.id;
+                  setOutbox((previous) => previous.filter((item) => item.message.id !== id));
+                  pending.current = null;
+                  setReview(false);
+                  setNotice("");
+                }}
+              >
+                <T>I checked</T>
+              </Button>
+            )}
+          </div>
+        )}
+        <DotComposer
+          textarea={textarea}
+          reply={
+            reply && reply.room !== room
+              ? {
+                  author: gt`Dot`,
+                  text: gt`Original message unavailable. Cancel to send without a reply.`,
+                }
+              : reply
+          }
+          cancelReply={() => {
+            setReply(null);
+            setNotice("");
+          }}
+          draft={draft}
+          setDraft={setDraft}
+          files={files}
+          add={pickFiles}
+          remove={(index) => setFiles((prev) => prev.filter((_, n) => n !== index))}
+          room={room}
+          submit={(text) => void send(text)}
+          control={(action) => void control(action)}
+          direct={direct}
+          ready={ready}
+          calling={!!snapshot.calling}
+          uploads={!!snapshot.uploads}
+          sending={sending}
+          blocked={
+            connecting || reacting || review || !!snapshot.refreshing || !!snapshot.reviewingDraft
+          }
+        />
+      </div>
+    </section>
+  );
+}

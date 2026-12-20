@@ -1,0 +1,459 @@
+// T3 owns the session, sandbox, preload and permissions. Vendored page helpers
+// are raw scripts so bundler transformations cannot inject host references.
+import { readPrimaryEnvironmentId } from "../state/environments";
+import page from "./dotPage.js?raw";
+import openComputer from "./dotOpenComputer.js?raw";
+import surface from "./dotComputerSurface.js?raw";
+import viewerCSS from "./dotViewer.css?raw";
+
+const home = "https://chatgpt.com/dots/home";
+const origin = "https://chatgpt.com";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const busy = { state: "busy" };
+const loading = { state: "loading" };
+const unavailable = { state: "unavailable" };
+const sessionFlag = "t3dotcode.connected";
+const useDefault = "t3dotcode.useDefaultProfile";
+const isDot = (url) => /^https:\/\/chatgpt\.com\/dots(?:\/|$)/.test(url);
+
+function createGuest(config, src, title, onClose) {
+  const panel = document.createElement("section");
+  const bar = document.createElement("div");
+  const label = document.createElement("span");
+  const guest = document.createElement("webview");
+  const instance = { panel, guest, started: Date.now(), ready: false, url: "", visible: false };
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", title);
+  panel.style.cssText =
+    "position:fixed;display:flex;flex-direction:column;background:var(--background,#151e27);color:var(--foreground,#fff);z-index:2147483646;inset:0";
+  bar.style.cssText =
+    "display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 18px 12px 84px;font-size:13px;-webkit-app-region:no-drag";
+  label.style.flex = "1";
+  label.textContent = title;
+  bar.append(label);
+  instance.button = (text, fn) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.style.cssText =
+      "cursor:pointer;border:1px solid currentColor;padding:5px 9px;border-radius:8px";
+    button.textContent = text;
+    button.onclick = fn;
+    bar.append(button);
+  };
+  instance.button("Close", onClose);
+  instance.show = (visible) => {
+    instance.visible = visible;
+    panel.inert = !visible;
+    Object.assign(
+      panel.style,
+      visible
+        ? { left: "0", width: "100%", height: "100%", opacity: "1", pointerEvents: "auto" }
+        : {
+            left: "-12000px",
+            width: "1140px",
+            height: "920px",
+            opacity: "0",
+            pointerEvents: "none",
+          },
+    );
+  };
+  instance.show(false);
+  guest.style.cssText = "flex:1;min-height:0;width:100%;display:flex";
+  guest.setAttribute("partition", config.partition);
+  guest.setAttribute("webpreferences", config.webPreferences);
+  if (config.preloadUrl) guest.setAttribute("preload", config.preloadUrl);
+  guest.addEventListener("did-start-navigation", (e) => {
+    if (e.isMainFrame && !e.isInPlace) {
+      instance.ready = false;
+      instance.error = false;
+      instance.started = Date.now();
+      instance.url = "";
+      label.textContent = title;
+    }
+  });
+  function update() {
+    const url = guest.getURL();
+    instance.url = url;
+    const host = URL.parse(url)?.origin;
+    label.textContent =
+      title +
+      " · " +
+      (host || "Loading…") +
+      (host === "https://accounts.google.com"
+        ? " · If Google blocks sign-in, go back and use your ChatGPT password."
+        : "");
+  }
+  guest.addEventListener("dom-ready", () => {
+    update();
+    instance.ready = true;
+  });
+  guest.addEventListener("did-navigate-in-page", (e) => {
+    if (e.isMainFrame) update();
+  });
+  guest.addEventListener("did-fail-load", (e) => {
+    if (e.isMainFrame && e.errorCode !== -3) instance.error = true;
+  });
+  guest.addEventListener("render-process-gone", () => {
+    instance.error = true;
+  });
+  guest.setAttribute("src", src);
+  panel.append(bar, guest);
+  document.body.append(panel);
+  return instance;
+}
+
+async function execute(d, source, ...args) {
+  if (!d?.panel.isConnected || !d.ready || !isDot(d.url) || d.url !== d.guest.getURL()) return null;
+  const url = d.url;
+  const result = await d.guest.executeJavaScript(
+    "(" + source + ")(..." + JSON.stringify(args) + ")",
+  );
+  return d.panel.isConnected && d.url === url && d.guest.getURL() === url ? result : null;
+}
+
+export function createDotBridge(preview, environmentId) {
+  let primary,
+    starting,
+    viewer,
+    sending = false,
+    generation = 0,
+    idle;
+  function closeViewer() {
+    viewer?.panel.remove();
+    viewer = undefined;
+  }
+  function dispose() {
+    clearTimeout(idle);
+    generation++;
+    closeViewer();
+    primary?.panel.remove();
+    primary = starting = undefined;
+  }
+  function park() {
+    if (primary?.calling) {
+      dispose();
+      return;
+    }
+    primary?.show(false);
+    closeViewer();
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      if (!sending) dispose();
+    }, 120000);
+  }
+  async function start() {
+    const id = environmentId();
+    if (!id) return;
+    const epoch = generation;
+    const shared = localStorage.getItem(useDefault) === "yes";
+    const config = await preview.getPreviewConfig(id, shared ? undefined : "t3dotcode", false);
+    if (epoch !== generation) return;
+    if (!config.partition?.startsWith("persist:"))
+      throw Error("T3 didn't provide a persistent browser profile.");
+    const d = createGuest(config, home, "ChatGPT", () => {
+      d.review = false;
+      d.show(false);
+    });
+    primary = d;
+    d.config = config;
+    d.key = crypto.randomUUID() + "|";
+    d.button("Back", () => {
+      if (d.ready && d.guest.canGoBack()) d.guest.goBack();
+    });
+    d.button("Return to Dot", () => {
+      d.followed = false;
+      d.guest.src = home;
+    });
+    d.button(shared ? "Use separate Dot profile" : "Use T3 browser profile", async () => {
+      if (sending || d.calling || d !== primary || d.review) return;
+      localStorage.setItem(useDefault, shared ? "no" : "yes");
+      dispose();
+      await api.view("login");
+    });
+    return d;
+  }
+  async function ensure() {
+    clearTimeout(idle);
+    if (primary) return primary;
+    if (!starting) {
+      const pending = start().finally(() => {
+        if (starting === pending) starting = undefined;
+      });
+      starting = pending;
+    }
+    return starting;
+  }
+  function current(room) {
+    const d = primary;
+    return d && d.last?.room === room && d.url === origin + d.path && d.ready && !d.error
+      ? d
+      : null;
+  }
+  async function read() {
+    const d = await ensure();
+    if (!d || d !== primary) return unavailable;
+    const pending = Date.now() - d.started > 18000 ? { state: "stalled" } : loading;
+    if (d.error) return { state: "error" };
+    if (!d.ready) return pending;
+    if (!isDot(d.url)) {
+      if (d.last) {
+        d.key = crypto.randomUUID() + "|";
+        d.last = undefined;
+        closeViewer();
+      }
+      if (!d.followed && /^https:\/\/chatgpt\.com\/(?:[?#]|$)/.test(d.url)) {
+        const link = await d.guest.executeJavaScript(
+          `location.origin==="https://chatgpt.com" && location.pathname==="/" && !!document.querySelector('a[href="/dots/home"],a[href="https://chatgpt.com/dots/home"]')`,
+        );
+        if (link && primary === d && !d.followed && d.url === d.guest.getURL()) {
+          d.followed = true;
+          d.guest.src = home;
+          return loading;
+        }
+      }
+      return { state: d.url.startsWith("https://accounts.google.com/") ? "google" : "login" };
+    }
+    const result = await execute(d, page, "read");
+    if (d !== primary) return loading;
+    if (result?.state !== "ready") {
+      if (d.calling && d.last) return { ...d.last, calling: true };
+      if (result?.state === "login") {
+        if (d.last) {
+          d.key = crypto.randomUUID() + "|";
+          d.last = undefined;
+          closeViewer();
+        }
+        return result;
+      }
+      return pending;
+    }
+    if (origin + result.room !== d.url) return pending;
+    if (d.path !== result.room) closeViewer();
+    d.path = result.room;
+    d.started = Date.now();
+    if (d.visible && !d.review) d.show(false);
+    if (!d.last) localStorage.setItem(sessionFlag, "yes");
+    d.last = { ...result, room: d.key + d.path, calling: !!d.calling, reviewingDraft: !!d.review };
+    return d.last;
+  }
+  async function openPanel(d, target) {
+    closeViewer();
+    const v = createGuest(
+      d.config,
+      origin + d.path,
+      target ? "Call transcript" : "Dot computer",
+      () => {
+        if (target) closeViewer();
+        else v.show(false);
+      },
+    );
+    viewer = v;
+    v.target = target;
+    try {
+      for (let i = 0; i < 80 && viewer === v && primary === d && !v.error; i++) {
+        if (
+          v.ready &&
+          v.url === origin + d.path &&
+          (await execute(v, page, "check"))?.state === "ready"
+        ) {
+          const opened = target
+            ? await execute(v, page, "transcript", { room: d.path, ...target })
+            : await execute(v, openComputer, d.path, d.last.name || "Dot");
+          if (opened === true && viewer === v && primary === d) {
+            await v.guest.insertCSS(viewerCSS);
+            if (target) v.show(true);
+            return { state: "opened" };
+          }
+          break;
+        }
+        await wait(150);
+      }
+    } catch {
+      /* Disposed or unavailable guest. */
+    }
+    if (viewer === v) closeViewer();
+    return unavailable;
+  }
+  const api = {
+    read,
+    async view(action) {
+      if (action === "hide") {
+        park();
+        return loading;
+      }
+      if (action === "close") {
+        dispose();
+        return loading;
+      }
+      if (action === "prepare" && localStorage.getItem(sessionFlag) !== "yes") return loading;
+      if (action === "retry" && !sending && !primary?.calling) dispose();
+      const d = await ensure();
+      if (!d || d !== primary) return unavailable;
+      if (action === "login") {
+        d.review = false;
+        d.show(true);
+      }
+      if (action === "prepare" && !d.last && !d.visible) park();
+      return loading;
+    },
+    async watchActivity(room) {
+      const d = current(room);
+      if (!d || d.calling) return false;
+      d.watch ??= execute(d, page, "watchActivity", {
+        room: d.path,
+        activity: d.last.activity ?? null,
+      }).finally(() => {
+        d.watch = undefined;
+      });
+      return (await d.watch) === true && current(room) === d;
+    },
+    async send(text, room, _legacy, files = [], replyId) {
+      const d = current(room);
+      if (
+        !d ||
+        d.calling ||
+        d.visible ||
+        sending ||
+        typeof text !== "string" ||
+        text.length > 16000 ||
+        (!text.trim() && !files.length) ||
+        files.length > 5 ||
+        files.some((f) => !f.name || /[\\/\0]/.test(f.name) || !f.data) ||
+        files.reduce((sum, f) => sum + f.data.length, 0) > 14000000 ||
+        (replyId && !d.last.messages.some((m) => m.id === replyId && m.canReply))
+      )
+        return busy;
+      sending = true;
+      try {
+        const focus = await execute(d, page, "focus", d.path);
+        if (current(room) !== d) return busy;
+        if (focus?.state === "draft") return focus;
+        if (focus?.state !== "focused") return busy;
+        return (
+          (await execute(d, page, files.length ? "files" : "write", {
+            room: d.path,
+            replyId,
+            text,
+            files,
+          })) || { state: "review" }
+        );
+      } catch {
+        return { state: "review" };
+      } finally {
+        sending = false;
+      }
+    },
+    async react(room, id, emoji, remove) {
+      const d = current(room);
+      if (!d || sending || d.calling || !d.last.messages.some((m) => m.id === id && m.canReact))
+        return false;
+      sending = true;
+      try {
+        return (
+          (await execute(d, page, "react", { room: d.path, id, emoji, remove })) === true &&
+          current(room) === d
+        );
+      } finally {
+        sending = false;
+      }
+    },
+    async preview(room, id, index) {
+      const d = current(room);
+      if (!d?.last.messages.some((m) => m.id === id && m.attachments?.[index]?.image)) return null;
+      const src = await execute(d, page, "preview", { room: d.path, id, index });
+      return current(room) === d &&
+        typeof src === "string" &&
+        src.startsWith("data:image/webp;base64,") &&
+        src.length < 3000000
+        ? src
+        : null;
+    },
+    async control(action, room) {
+      const d = current(room);
+      if (action === "hangup" && primary?.calling && primary.last?.room === room) {
+        try {
+          if (d) await Promise.race([execute(d, page, "hangup", { room: d.path }), wait(800)]);
+        } finally {
+          dispose();
+        }
+        return { state: "ended" };
+      }
+      if (!d || sending) return busy;
+      if (action === "draft") {
+        d.review = true;
+        d.show(true);
+        return { state: "opened" };
+      }
+      if (action === "computer") return openPanel(d);
+      if (action === "call" && !d.calling) {
+        const result = await execute(d, page, "call", { room: d.path });
+        d.calling = result?.state === "opened";
+        return result || unavailable;
+      }
+      return unavailable;
+    },
+    async computer(room, action) {
+      const d = current(room),
+        v = viewer;
+      if (!d || !v || v.target) return null;
+      if (action === "close") {
+        closeViewer();
+        return null;
+      }
+      if (v.visible) return { state: "interactive" };
+      const result = await execute(v, surface, d.path, action);
+      if (!result || viewer !== v) return null;
+      if (action === "control" || action === "open") {
+        v.show(true);
+        return { state: "interactive" };
+      }
+      return typeof result === "string" &&
+        result.startsWith("data:image/jpeg;base64,") &&
+        result.length < 1000000
+        ? { state: "preview", src: result }
+        : { state: "viewer" };
+    },
+    async transcript(room, id, index) {
+      const d = current(room);
+      const card = d?.last.messages.find((m) => m.id === id)?.calls?.[index];
+      return (
+        !!card?.transcript &&
+        (await openPanel(d, { id, index, label: card.label })).state === "opened"
+      );
+    },
+    async passwords(room, id, action) {
+      const d = current(room);
+      const message = d?.last.messages.find((m) => m.id === id);
+      const offered = (parts) =>
+        parts?.some(
+          (p) =>
+            typeof p !== "string" &&
+            ((action === "settings"
+              ? p.tag === "password-settings"
+              : p.tag === "connection" && !!p.actionLabel) ||
+              offered(p.children)),
+        );
+      if (!message || message.self || !offered(message.parts)) return false;
+      closeViewer();
+      const path = action === "settings" ? "#onepassword" : "?connect=onepassword";
+      viewer = createGuest(
+        d.config,
+        origin + "/settings/passwords" + path,
+        "ChatGPT settings",
+        closeViewer,
+      );
+      viewer.target = "settings";
+      viewer.show(true);
+      return true;
+    },
+  };
+  return api;
+}
+
+if (
+  typeof window !== "undefined" &&
+  !window.dotChat &&
+  window.desktopBridge?.preview?.getPreviewConfig
+) {
+  window.dotChat = createDotBridge(window.desktopBridge.preview, readPrimaryEnvironmentId);
+}

@@ -1,0 +1,809 @@
+async function dotDocument(action, expected) {
+  if (location.origin !== "https://chatgpt.com" || !/^\/dots(?:\/|$)/.test(location.pathname))
+    return { state: "login" };
+  const room = location.pathname + location.search + location.hash;
+  // Serialized into both the conversation and the isolated transcript viewer.
+  // Use the call header structure, never a phrase found in a user's message.
+  function historyCards(row) {
+    const cards = [];
+    for (const node of row.querySelectorAll("button[aria-description], div.w-80.flex-col")) {
+      if (
+        node.closest(".message-row") !== row ||
+        node.closest(".reply-reference,.message-text code")
+      )
+        continue;
+      const header = node.querySelector(":scope > span.flex.items-center.select-none");
+      const label = header?.querySelector(":scope > span.min-w-0.flex-1")?.textContent.trim();
+      if (!label || !header.querySelector("svg")) continue;
+      const transcript =
+        node.matches('button[type="button"][aria-description]') &&
+        (node.getAttribute("aria-description") === "Show transcript" ||
+          (node.matches(".w-80.flex-col") && header.querySelector("span.shrink-0 svg") !== null));
+      if (!transcript && !node.matches("div.w-80.flex-col")) continue;
+      const summary = node.querySelector(
+        ":scope > span.whitespace-pre-wrap, :scope > span[role=status]",
+      );
+      cards.push({
+        node,
+        label: label.slice(0, 128),
+        summary: summary?.textContent.trim().slice(0, 32000) || "",
+        transcript,
+      });
+    }
+    return cards;
+  }
+
+  async function openTranscriptPanel(room, target) {
+    const here = () =>
+      location.origin === "https://chatgpt.com" &&
+      location.pathname + location.search + location.hash === room;
+    const panel = '[data-app-shell-focus-area="right-panel"]:not([inert]):not([aria-hidden=true])';
+    let clicked = false;
+    for (let attempt = 0; attempt < 80 && here(); attempt++) {
+      if (!clicked) {
+        const row = [...document.querySelectorAll(".message-row[data-message-id]")].find(
+          (el) =>
+            el.dataset.messageId === target.id &&
+            !el.closest(".reply-chain-panel,.reply-chain-focus-panel"),
+        );
+        const card = row && historyCards(row)[target.index];
+        if (
+          card?.transcript &&
+          card.label === target.label &&
+          card.node.getClientRects().length &&
+          !card.node.disabled
+        ) {
+          card.node.click();
+          clicked = true;
+        }
+      } else {
+        const pane = document.querySelector(panel);
+        if (
+          pane?.getClientRects().length &&
+          (pane.querySelector(
+            '[data-panel-id^="orbit-call-transcript"],[data-testid="call-transcript"]',
+          ) ||
+            /call transcript/i.test(pane.innerText) ||
+            pane.getAttribute("aria-label") === "Call transcript")
+        )
+          return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return false;
+  }
+
+  if (action === "transcript") return openTranscriptPanel(expected.room, expected);
+  // Read only the live Dot footer. Historical message text and activities
+  // inside reply panels must never turn into a live conversation status.
+  const indicatorSelector = '.typing-indicator[data-visible="true"]';
+  function currentActivity() {
+    for (const root of document.querySelectorAll(indicatorSelector)) {
+      if (
+        root.closest(
+          '.message-row,.reply-chain-panel,.reply-chain-focus-panel,[hidden],[inert],[aria-hidden="true"],[data-replacing="true"]',
+        ) ||
+        root.hasAttribute("data-replacement-message-id") ||
+        !root.getClientRects().length
+      )
+        continue;
+      // A participant typing in a shared room isn't the user's Dot.
+      if (!root.hasAttribute("data-dot-typing") && root.querySelector(".typing-label")) continue;
+      const working = root.querySelector('.working-indicator[data-visible="true"]');
+      const label = working
+        ?.querySelector(".working-indicator-label")
+        ?.textContent?.replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160);
+      if (label) return { kind: "working", label };
+      // The dots are aria-hidden by design. Their parent carries the status.
+      if (
+        root.querySelector('.typing-bubble[data-visible="true"],.typing-label') ||
+        (root.hasAttribute("data-dot-typing") && !working)
+      )
+        return { kind: "typing" };
+      if (working) return { kind: "working" };
+    }
+    return null;
+  }
+  if (action === "watchActivity") {
+    if (room !== expected.room) return false;
+    const previous = JSON.stringify(expected.activity);
+    const changed = () => JSON.stringify(currentActivity()) !== previous;
+    if (changed()) return true;
+    // Wake the regular read early. Never leave a permanent listener in
+    // the page and never stream unrelated DOM changes back to T3.
+    return new Promise((resolve) => {
+      const finish = (changed) => {
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(changed);
+      };
+      const observer = new MutationObserver((records) => {
+        const relevant = records.some(
+          (record) =>
+            (record.target.nodeType === 1 ? record.target : record.target.parentElement)?.closest(
+              ".typing-indicator",
+            ) ||
+            [...record.addedNodes, ...record.removedNodes].some(
+              (node) =>
+                node.nodeType === 1 &&
+                (node.matches(".typing-indicator") || node.querySelector(".typing-indicator")),
+            ),
+        );
+        if (relevant && changed()) finish(true);
+      });
+      const timer = setTimeout(() => finish(false), 1500);
+      observer.observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: [
+          "data-visible",
+          "data-replacing",
+          "data-replacement-message-id",
+          "aria-hidden",
+          "hidden",
+        ],
+      });
+    });
+  }
+  const callButton = (pattern) =>
+    [...document.querySelectorAll("button")].find(
+      (b) =>
+        !b.disabled &&
+        b.getClientRects().length &&
+        pattern.test((b.getAttribute("aria-label") || b.title || b.innerText || "").trim()),
+    );
+  const endPattern =
+    /^(?:end (?:voice )?call|hang up|leave call|end voice(?: mode| chat)?|stop call)$/i;
+  if (action === "hangup") {
+    if (expected.room !== room) return { state: "busy" };
+    const end = callButton(endPattern);
+    if (!end) return { state: "review" };
+    end.click();
+    return { state: "ended" };
+  }
+  const composer = document.querySelector('[data-role="composer"]');
+  const editor = composer?.querySelector('textarea,[contenteditable="true"]');
+  if (!editor || !editor.getClientRects().length) {
+    const login =
+      document.querySelector(
+        '[data-testid="login-button"],a[href*="/auth/login"],iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-form',
+      ) || callButton(/^(?:log in|sign in|log in or sign up|continue with email)$/i);
+    return { state: login ? "login" : "loading" };
+  }
+  if (action === "check") return { state: "ready", room };
+  // Read identity only on the selected Dot, never on account/sign-in pages.
+  async function identity() {
+    // Restrict artwork to the selected Dot. Never capture the surrounding page,
+    // the account menu, a message attachment or arbitrary image URLs.
+    const visible = (el) =>
+      el.getClientRects().length &&
+      !el.closest('[hidden],[inert],[aria-hidden="true"],.message-row,[data-message-id]');
+    const first = (selector) => [...document.querySelectorAll(selector)].find(visible);
+    const profile =
+      first('[data-testid="dot-profile-button"],[data-role="dot-profile"]') ||
+      first('button[aria-label^="Open "][aria-label$="profile"]');
+    const link = first('a[aria-current="page"][href^="/dots/"],a[href="/dots/home"]');
+    const label = profile?.getAttribute("aria-label") || "";
+    const name = [
+      label.match(/^Open (.+?)(?:[’']s|[’']) profile$/i)?.[1],
+      profile?.querySelector('[data-testid="dot-name"],[data-role="dot-name"]')?.textContent,
+      profile?.innerText?.split("\n")[0],
+      link?.innerText?.split("\n")[0],
+      document.title?.replace(/^(?:ChatGPT|Dots?)\s+[-–—|]\s+|\s+[-–—|]\s+ChatGPT$/i, ""),
+    ]
+      .map((v) => v?.trim())
+      .find(
+        (v) =>
+          v &&
+          v.length <= 64 &&
+          !/^(?:ChatGPT|Dots?|Open profile|Profile|New chat|Log in|Sign in)$/i.test(v),
+      );
+    if (!name) return {};
+    const avatar = first('[data-testid="dot-avatar"],[data-role="dot-avatar"]');
+    const emoji = avatar?.textContent?.trim();
+    if (
+      emoji &&
+      emoji.length <= 24 &&
+      /^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]*$/u.test(
+        emoji,
+      )
+    ) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 96;
+      const context = canvas.getContext("2d");
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.font = '72px "Apple Color Emoji","Segoe UI Emoji",sans-serif';
+      context.fillText(emoji, 48, 48, 92);
+      return { name, icon: canvas.toDataURL("image/png") };
+    }
+    for (const root of [avatar, profile, link]) {
+      if (!root) continue;
+      const media = 'canvas,img,video,svg[data-dot-avatar],svg[role="img"]';
+      const candidates = root.matches(media) ? [root] : [...root.querySelectorAll(media)];
+      if (root === avatar && !candidates.length) candidates.push(...root.querySelectorAll("svg"));
+      for (let image of candidates) {
+        if (image.closest(".message-row,[data-message-id]") || !image.getClientRects().length)
+          continue;
+        try {
+          if (image.tagName.toLowerCase() === "svg") {
+            const svg = image.cloneNode(true);
+            svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            svg.setAttribute("color", getComputedStyle(image).color);
+            const raw = new XMLSerializer().serializeToString(svg);
+            if (raw.length > 60000 || /<(?:script|foreignObject|image)\b/i.test(raw)) continue;
+            image = new Image();
+            image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(raw);
+            await image.decode();
+          }
+          const w = image.naturalWidth || image.videoWidth || image.width;
+          const h = image.naturalHeight || image.videoHeight || image.height;
+          if (!(w > 0 && h > 0)) continue;
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 96;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          const scale = 96 / Math.max(w, h);
+          ctx.drawImage(image, (96 - w * scale) / 2, (96 - h * scale) / 2, w * scale, h * scale);
+          if (ctx.getImageData(0, 0, 96, 96).data.some((v, i) => i % 4 === 3 && v > 64))
+            return { name, icon: canvas.toDataURL("image/png") };
+        } catch {
+          /* A cross-origin or unloaded image is never read by other means. */
+        }
+      }
+    }
+    return { name };
+  }
+  if (action === "profile") return { state: "ready", ...(await identity()) };
+  if (["call", "dictate", "attach"].includes(action)) {
+    if (room !== expected.room) return { state: "busy" };
+    const labels = {
+      call: /^Start call$/i,
+      dictate: /^Dictate$/i,
+      attach: /^Add files and more$/i,
+    };
+    const target = action === "call" ? document : composer;
+    const button = [...target.querySelectorAll("button")].find(
+      (b) =>
+        !b.disabled &&
+        b.getClientRects().length &&
+        labels[action].test((b.getAttribute("aria-label") || b.title || b.innerText || "").trim()),
+    );
+    if (!button) return { state: "review" };
+    button.click();
+    return { state: "opened" };
+  }
+  // innerText inserts two line breaks between <p> blocks. The rich editor
+  // stores one per paragraph and a trailing <br> only holds the caret.
+  const normalizeDraft = (text) =>
+    text
+      .replace(/\r\n?/g, "\n")
+      .replace(/\u00a0/g, " ")
+      .normalize("NFC")
+      .trim();
+  function draft() {
+    if (typeof editor.value === "string") return normalizeDraft(editor.value);
+    const blocks = Array.from(editor.childNodes);
+    if (!blocks.length || !blocks.every((n) => n.nodeName === "P" || n.nodeName === "DIV"))
+      return normalizeDraft(editor.innerText ?? "");
+    function inline(node) {
+      if (node.nodeType === 3) return node.data;
+      if (node.nodeName === "BR")
+        return node.classList.contains("ProseMirror-trailingBreak") ||
+          (!node.previousSibling && !node.nextSibling)
+          ? ""
+          : "\n";
+      return Array.from(node.childNodes, inline).join("");
+    }
+    return normalizeDraft(blocks.map(inline).join("\n"));
+  }
+  const stagedFiles = () =>
+    composer.querySelector?.(
+      'button[aria-label^="Remove"],[data-testid*="remove-file"],[data-testid*="remove-attachment"]',
+    );
+  const findRow = (id) =>
+    [...document.querySelectorAll(".message-row[data-message-id]")].find(
+      (row) =>
+        row.dataset.messageId === id && !row.closest(".reply-chain-panel,.reply-chain-focus-panel"),
+    );
+  const messageAction = (row, kind) =>
+    row?.querySelector('.message-inline-actions button[data-action="' + kind + '"]:not(:disabled)');
+  const sameRoom = () =>
+    room === expected.room && location.pathname + location.search + location.hash === room;
+  if (action === "react") {
+    if (!sameRoom()) return false;
+    const row = findRow(expected.id);
+    const trigger = messageAction(row, "toggle-reaction-picker");
+    if (!trigger || trigger.getAttribute("aria-expanded") === "true") return false;
+    const selected = () =>
+      row.querySelector('.message-reaction[aria-pressed="true"][data-emoji]')?.dataset.emoji;
+    if ((selected() === expected.emoji) !== expected.remove) return false;
+    trigger.click();
+    let clicked = false;
+    try {
+      for (let i = 0; i < 24; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (!sameRoom() || findRow(expected.id) !== row || !trigger.isConnected) return false;
+        const id = trigger.getAttribute("aria-controls");
+        const picker =
+          id && document.getElementById(id)?.querySelector("[data-reaction-picker-surface]");
+        if (!picker) continue;
+        const choice = [...picker.querySelectorAll("button[aria-pressed]:not(:disabled)")].find(
+          (button) =>
+            (button.getAttribute("aria-label") || "").includes(expected.emoji) &&
+            (button.getAttribute("aria-pressed") === "true") === expected.remove,
+        );
+        if (!choice) continue;
+        choice.click();
+        clicked = true;
+        break;
+      }
+      if (!clicked) return false;
+      for (let i = 0; i < 24; i++) {
+        if (!sameRoom() || findRow(expected.id) !== row) return false;
+        if ((selected() === expected.emoji) !== expected.remove) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    } finally {
+      if (!clicked && trigger.isConnected && trigger.getAttribute("aria-expanded") === "true")
+        trigger.click();
+    }
+  }
+  const replyMarker = () => composer.querySelector('button[data-action="clear-reply"]');
+  let marker = null;
+  if (action === "files" || action === "write") {
+    if (!sameRoom() || replyMarker() || composer.hasAttribute("data-activity-reply-topic"))
+      return { state: "busy" };
+    if (expected.replyId) {
+      const row = findRow(expected.replyId);
+      const reply = messageAction(row, "reply");
+      if (!reply || draft() || stagedFiles() || editor.disabled || editor.readOnly)
+        return { state: "busy" };
+      reply.click();
+      for (let i = 0; i < 30 && !replyMarker(); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (!sameRoom() || !editor.isConnected) return { state: "busy" };
+      }
+      marker = replyMarker();
+      // The native composer must enter reply mode on this exact row.
+      // Never downgrade a failed reply to an ordinary message.
+      if (
+        !marker ||
+        !sameRoom() ||
+        findRow(expected.replyId) !== row ||
+        (marker.dataset.messageId && marker.dataset.messageId !== expected.replyId)
+      ) {
+        if (marker && !draft() && sameRoom()) marker.click();
+        return { state: "busy" };
+      }
+      editor.focus();
+    }
+  }
+  if (action === "focus") {
+    if (room !== expected || editor.disabled || editor.readOnly) return { state: "busy" };
+    if (stagedFiles() || draft() || replyMarker()) return { state: "draft" };
+    editor.focus();
+    return { state: document.activeElement === editor ? "focused" : "busy" };
+  }
+  let uploadsReady;
+  if (action === "files") {
+    if (
+      room !== expected.room ||
+      draft() ||
+      document.activeElement !== editor ||
+      editor.disabled ||
+      !Array.isArray(expected.files) ||
+      !expected.files.length
+    )
+      return { state: "busy" };
+    const previews = () =>
+      [
+        ...composer.querySelectorAll(
+          'button[aria-label^="Remove"],[data-testid*="remove-file"],[data-testid*="remove-attachment"]',
+        ),
+      ].filter((b) => b.getClientRects().length);
+    if (previews().length) return { state: "busy" };
+    const transfer = new DataTransfer();
+    for (const f of expected.files) {
+      const bytes = Uint8Array.from(atob(f.data), (s) => s.charCodeAt(0));
+      transfer.items.add(new File([bytes], f.name, { type: f.type }));
+    }
+    const input = composer.querySelector("input[type=file]:not([disabled])");
+    if (input && (input.multiple || transfer.files.length === 1)) {
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }),
+      );
+    }
+    // Never send a text-only message if ChatGPT ignored a file or is still uploading.
+    // Leave any uncertain draft in the official composer for review.
+    const matches = () => {
+      const chips = previews();
+      if (
+        chips.length !== expected.files.length ||
+        composer.querySelector('[role="alert"],[role="progressbar"],[aria-busy="true"],progress')
+      )
+        return false;
+      return expected.files.every(
+        (f) =>
+          composer.innerText.includes(f.name) ||
+          chips.some((b) => b.getAttribute("aria-label")?.includes(f.name)),
+      );
+    };
+    for (let i = 0; i < 18; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (
+        !editor.isConnected ||
+        location.pathname + location.search + location.hash !== room ||
+        !composer.isConnected ||
+        draft()
+      )
+        return { state: "not-sent" };
+      if (matches() && i >= 2) break;
+    }
+    if (!matches()) return { state: "not-sent" };
+    editor.focus();
+    uploadsReady = matches;
+  }
+  if (action === "write" || action === "files") {
+    const stillHere = () =>
+      sameRoom() &&
+      composer.isConnected &&
+      editor.isConnected &&
+      marker === replyMarker() &&
+      !composer.hasAttribute("data-activity-reply-topic");
+    if (
+      !stillHere() ||
+      draft() ||
+      document.activeElement !== editor ||
+      (!uploadsReady && stagedFiles())
+    )
+      return { state: "not-sent" };
+    const wanted = normalizeDraft(expected.text);
+    if (expected.text) document.execCommand("insertText", false, expected.text);
+    // Rich editors can finish updating the draft and enabling Send on
+    // different frames. Wait for both, then perform exactly one click.
+    let button;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!stillHere()) return { state: "not-sent" };
+      if (draft() !== wanted || (uploadsReady ? !uploadsReady() : stagedFiles())) continue;
+      button = [...composer.querySelectorAll("button")].find(
+        (b) =>
+          !b.disabled &&
+          b.getAttribute("aria-disabled") !== "true" &&
+          b.getClientRects().length &&
+          /^send(?: message)?(?: \(enter\))?$/i.test(
+            (b.getAttribute("aria-label") || b.title || b.innerText).trim(),
+          ),
+      );
+      if (button) break;
+    }
+    if (!button) return { state: "not-sent" };
+    button.click();
+    // A click alone is not an acknowledgement. When the same ChatGPT
+    // composer consumes the draft we can release the editor while the
+    // actual message row is still animating. Never click a second time.
+    for (let i = 0; i < 12; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (
+        !editor.isConnected ||
+        !composer.isConnected ||
+        location.pathname + location.search + location.hash !== room
+      )
+        break;
+      if (!draft() && !stagedFiles() && !composer.querySelector('[role="alert"]'))
+        return { state: "accepted" };
+    }
+    return { state: "submitted" };
+  }
+  const rows = Array.from(document.querySelectorAll(".message-row[data-message-id]"))
+    .filter((row) => !row.closest(".reply-chain-panel,.reply-chain-focus-panel"))
+    .slice(-150);
+  function attachmentsFor(row) {
+    const selector =
+      "[data-dot-file-card],[data-dot-file-chip],.attachment-card,.attachment-image-card,.attachment-video,[data-message-image],[data-attachment-id],[data-role=attachment],.attachment-list img,.message-bubble img";
+    const cards = [...row.querySelectorAll(selector)].filter(
+      (node) =>
+        node.closest(".message-row") === row &&
+        !node.closest(".reply-reference,.message-reactions,[data-orbit-browser-only]") &&
+        !node.parentElement.closest(selector),
+    );
+    return cards.slice(0, 20).map((node) => {
+      const image = node.matches("img") ? node : node.querySelector("img");
+      const name = (
+        node.querySelector(".attachment-name,span[title]")?.textContent ||
+        node.querySelector("[title]")?.getAttribute("title") ||
+        image?.alt ||
+        node.getAttribute("data-file-name") ||
+        node.querySelector("[download]")?.getAttribute("download") ||
+        (node.matches("[data-dot-file-card],[data-dot-file-chip]") ? node.textContent : "") ||
+        ""
+      )
+        .trim()
+        .slice(0, 255);
+      return { name, image };
+    });
+  }
+  if (action === "preview") {
+    if (room !== expected.room) return null;
+    const row = rows.find((node) => node.dataset.messageId === expected.id);
+    const img = row && attachmentsFor(row)[expected.index]?.image;
+    if (!img?.naturalWidth || !img.naturalHeight) return null;
+    // Return just the rendered attachment. Never pass signed URLs or
+    // credentials to T3 or take a screenshot of surrounding messages.
+    try {
+      const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/webp", 0.86);
+    } catch {
+      return null;
+    }
+  }
+  // In a hidden bubble innerText can include SVG styles and lose paragraph
+  // breaks. Keep a plain transcript for delivery matching and only send
+  // semantic elements for formatted replies, never the site's HTML.
+  // ChatGPT portals this badge just after the paragraph containing the
+  // settings link. Its "exclude" flag is for copying, not for visibility.
+  const badgeSelector = 'span[data-dd-privacy="mask"].inline-flex > span[role="status"]';
+  const settingsURL = "https://chatgpt.com/settings/passwords#onepassword";
+  const connectURL = "https://chatgpt.com/settings/passwords?connect=onepassword";
+  function messageText(root, self) {
+    if (!root) return { text: "" };
+    let text = "";
+    let breaks = 0;
+    let remaining = 4096;
+    const parts = self ? null : [];
+    function append(value, literal, target) {
+      if (!value) return;
+      if (!literal) {
+        value = value.replace(/[ \t\u00a0]+/g, " ");
+        if (breaks || !text || /[ \n]$/.test(text)) value = value.trimStart();
+        if (!value) return;
+      }
+      if (breaks && text) text = text.trimEnd() + "\n".repeat(breaks);
+      breaks = 0;
+      value = value.slice(0, Math.max(0, 32000 - text.length));
+      text += value;
+      if (value) target?.push(value);
+    }
+    function visit(node, literal, depth, target) {
+      if (depth > 64 || text.length >= 32000 || --remaining < 0) return;
+      if (node.nodeType === 3) {
+        append(node.data, literal, target);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (
+        target &&
+        !literal &&
+        node.matches('span[data-markdown-copy="exclude"]:not([hidden]):not([aria-hidden=true])')
+      ) {
+        const status = node.querySelector(":scope > " + badgeSelector);
+        if (!status || status.closest("[hidden],[aria-hidden=true]")) return;
+        const label = status.textContent.trim().slice(0, 240);
+        // Only a real ChatGPT settings card can expose this action. Never
+        // use a destination, handler or enrollment URL supplied by a reply.
+        if (!label.includes("1Password")) return;
+        const link = status.nextElementSibling;
+        const actionLabel =
+          link?.matches("a[href]:not([aria-disabled=true]):not([hidden])") &&
+          link.href === connectURL
+            ? link.textContent.trim().slice(0, 96)
+            : "";
+        breaks = Math.max(breaks, 1);
+        append(label, false);
+        if (actionLabel) append(" " + actionLabel, false);
+        breaks = 1;
+        target.push({
+          tag: "connection",
+          children: [label],
+          ...(actionLabel && { actionLabel }),
+        });
+        return;
+      }
+      if (
+        node !== root &&
+        node.matches(
+          'svg,style,script,noscript,template,canvas,iframe,object,[hidden],.sr-only,[data-markdown-copy="exclude"],.message-reactions,.reply-reference,[data-dot-file-card],[data-dot-file-chip],.attachment-list',
+        )
+      )
+        return;
+      let tag = node.localName;
+      if (tag === "br") {
+        breaks = Math.min(2, breaks + 1);
+        target?.push({ tag, children: [] });
+        return;
+      }
+      if (tag === "img" && node.alt && /\p{Extended_Pictographic}/u.test(node.alt)) {
+        append(node.alt, true, target);
+        return;
+      }
+      if (tag === "b") tag = "strong";
+      if (tag === "i") tag = "em";
+      if (tag === "section") tag = "div";
+      let href;
+      if (tag === "a" && node.getAttribute("href") && node.href.length <= 4096) {
+        const url = URL.parse(node.href);
+        if (
+          url &&
+          (url.protocol === "https:" || url.protocol === "http:") &&
+          !url.username &&
+          !url.password
+        )
+          href = url.href;
+      }
+      if (href === settingsURL) {
+        tag = "password-settings";
+        href = undefined;
+      }
+      const list = tag === "ol" || tag === "ul";
+      const inItem =
+        node.parentElement?.localName === "li" && node === node.parentElement.firstElementChild;
+      const gap =
+        inItem && (tag === "p" || tag === "div")
+          ? 0
+          : list || /^(p|h[1-6]|pre|blockquote|table)$/.test(tag)
+            ? 2
+            : /^(div|tr)$/.test(tag)
+              ? 1
+              : 0;
+      breaks = Math.max(breaks, gap);
+      if ((tag === "td" || tag === "th") && node.previousElementSibling) append("\t", true, target);
+      const structured =
+        target &&
+        node !== root &&
+        (href ||
+          tag === "password-settings" ||
+          /^(strong|em|s|del|code|pre|p|div|blockquote|h[1-6]|ol|ul|li|sub|sup)$/.test(tag));
+      const children = structured ? [] : target;
+      let number = tag === "ol" ? node.start : 1;
+      for (const child of node.childNodes) {
+        if (text.length >= 32000 || remaining <= 0) break;
+        if (list && child.localName === "li") {
+          if (child.hidden) continue;
+          if (child.hasAttribute("value")) number = child.value;
+          append(tag === "ol" ? number++ + ". " : "• ", true);
+          visit(child, literal, depth + 1, children);
+          breaks = 1;
+        } else visit(child, literal || tag === "pre" || tag === "code", depth + 1, children);
+      }
+      if (structured && children.length) {
+        target.push({
+          tag,
+          children,
+          ...(href && { href }),
+          ...(tag === "ol" && node.start !== 1 && { start: node.start }),
+          ...(tag === "li" && node.hasAttribute("value") && { value: node.value }),
+        });
+      }
+      breaks = Math.max(breaks, gap);
+    }
+    visit(root, self, 0, parts);
+    return {
+      text: text.slice(0, 32000),
+      ...(parts?.some((part) => typeof part !== "string") && { parts }),
+    };
+  }
+  const dividers = new Map();
+  for (const time of document.querySelectorAll("time.timestamp-divider[datetime]")) {
+    if (!time.closest(".reply-chain-panel,.reply-chain-focus-panel,[aria-hidden=true]"))
+      dividers.set(time.dateTime, time.textContent.trim().slice(0, 100));
+  }
+  const messages = rows
+    .map((el) => {
+      const clock = el.querySelector("time[data-message-timestamp][datetime]");
+      let divider = el.previousElementSibling;
+      while (divider?.matches(".unread-divider,.system-message"))
+        divider = divider.previousElementSibling;
+      const preceding = divider?.matches("time.timestamp-divider:not([aria-hidden=true])")
+        ? divider
+        : null;
+      const rawDate = clock?.dateTime || preceding?.dateTime;
+      const stamp = rawDate && Date.parse(rawDate);
+      const createdAt = Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined;
+      const timestamp = preceding?.textContent.trim().slice(0, 100) || dividers.get(rawDate);
+      if (rawDate) dividers.delete(rawDate);
+      const calls = historyCards(el).map(({ label, summary, transcript }) => ({
+        label,
+        summary,
+        transcript,
+      }));
+      const self = el.classList.contains("self") && !el.classList.contains("assistant");
+      const body = el.querySelector(".message-body") ?? el;
+      const attachments = attachmentsFor(el).map(({ name, image }) => ({
+        name,
+        ...(image?.naturalWidth && { image: true }),
+      }));
+      const attachment =
+        attachments.length || body.querySelector('.attachment-list,[data-testid*="attachment"]');
+      // Outgoing fitted text can be visibility:hidden during send animations
+      // in a background view. innerText is then empty even after acceptance.
+      // Only read message content, never the row's menus, timestamps or quotes.
+      // A portal can sit beside the text node within the presentation.
+      const presentation = !self && body.querySelector(".message-content-presentation");
+      const content =
+        (presentation && presentation.querySelector(badgeSelector) ? presentation : null) ??
+        body.querySelector(".message-text") ??
+        body.querySelector(
+          ".message-content-presentation,[data-orbit-message-parts],[data-dot-selectable-message],[data-fitted-message-text]",
+        ) ??
+        body.querySelector(".message-bubble");
+      const message = messageText(content, self);
+      const delivery =
+        self && el.querySelector('.message-delivery-indicator,[data-action="retry-message"]')
+          ? "issue"
+          : self && el.classList.contains("pending")
+            ? "pending"
+            : undefined;
+      // Dot renders badges separately from message text. A reaction can be
+      // the entire response, with no new assistant row.
+      const reactions = [...el.querySelectorAll(".message-reactions .message-reaction[data-emoji]")]
+        .filter((badge) => badge.closest(".message-row") === el)
+        .map((badge) => badge.dataset.emoji.trim())
+        .filter((emoji) => emoji && emoji.length <= 64)
+        .slice(0, 8);
+      const ownReaction = el.querySelector(
+        '.message-reactions .message-reaction[aria-pressed="true"][data-emoji]',
+      )?.dataset.emoji;
+      const quote = el.querySelector('.reply-reference[data-action="jump-reply"][data-message-id]');
+      const replyTo = quote && {
+        id: quote.dataset.messageId,
+        text: messageText(quote, false).text.trim().slice(0, 240),
+      };
+      // Every outgoing row can have receipt text in the DOM. Only the
+      // active receipt is unhidden by Dot. Keep its own localized time.
+      const receipt =
+        self && !delivery && !el.hasAttribute("data-message-send-animating")
+          ? el
+              .querySelector(
+                '[role="status"][aria-hidden="false"][data-markdown-copy="exclude"] span.inline-block',
+              )
+              ?.textContent.trim()
+              .replace(/\s+/g, " ")
+              .slice(0, 100)
+          : undefined;
+      return {
+        id: el.getAttribute("data-message-id"),
+        self,
+        attachment: !!attachment,
+        ...(attachments.length && { attachments }),
+        ...(createdAt && { createdAt }),
+        ...(timestamp && { timestamp }),
+        ...(calls.length
+          ? {
+              calls,
+              text: calls.map((c) => [c.label, c.summary].filter(Boolean).join("\n")).join("\n"),
+            }
+          : message),
+        ...(reactions.length && { reactions }),
+        ...(ownReaction && { ownReaction }),
+        ...(replyTo && { replyTo }),
+        ...(messageAction(el, "reply") && { canReply: true }),
+        ...(messageAction(el, "toggle-reaction-picker") && { canReact: true }),
+        ...(receipt && { receipt }),
+        ...(delivery && { delivery }),
+      };
+    })
+    .filter((m) => m.text || m.attachment || m.delivery);
+  const { name, icon } = await identity();
+  return {
+    state: "ready",
+    room,
+    messages,
+    name,
+    icon,
+    activity: currentActivity(),
+    hasDraft: !!(draft() || stagedFiles() || replyMarker()),
+    controls: true,
+    uploads: true,
+  };
+}

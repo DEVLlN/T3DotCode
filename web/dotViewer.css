@@ -1,0 +1,25 @@
+body {
+  visibility: hidden !important;
+}
+:is(
+    [data-app-shell-focus-area="right-panel"],
+    [data-testid="computer-viewer"],
+    [data-testid="browser-viewer"]
+  ):not([inert]):not([aria-hidden="true"]) {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  max-width: none !important;
+  height: 100dvh !important;
+  transform: none !important;
+  visibility: visible !important;
+  z-index: 10;
+}
+[role="dialog"],
+[role="alertdialog"],
+[role="menu"],
+[role="listbox"],
+[data-retained-panel-content],
+[data-radix-popper-content-wrapper] {
+  visibility: visible !important;
+}

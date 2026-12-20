@@ -11,7 +11,7 @@ Open your Dot above Projects. Write in a full-size T3 conversation, then switch 
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
 2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/archive/refs/heads/main.zip) and extract the ZIP. Review the source before running it.
 3. On **macOS**, open **T3DotCode.command**. On **Windows**, open **T3DotCode.cmd**. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
-4. Wait for **Ready for T3 Code**. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
+4. Wait for **Ready for T3 Code** and press Enter to copy the folder path. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the path, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
 
 **Trust matters.** A custom frontend runs with your T3 permissions, including access to conversations, connected environments and command execution. Keep the generated folder private. Only select a build you trust. See [T3’s custom frontend guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md).
@@ -45,10 +45,11 @@ This is a **preview**. It reads ChatGPT's rendered Dot page, so site changes, lo
 
 | Target | Checks |
 | --- | --- |
-| Stable 0.1.17 | Clean macOS frontend build and browser tests |
-| Nightly 0.1.18-nightly.20261220.6533 | macOS frontend build and browser tests |
+| Stable 0.1.17 | macOS and Windows launchers passed. All 18 browser tests passed on macOS. |
+| Nightly 0.1.18-nightly.20261220.6533 | macOS and Windows launchers passed. All 18 browser tests passed on macOS. |
 | Nightly 0.1.17-nightly.20261216.6329 | Installed version detection and source patch check |
-| Windows | Launcher and discovery logic included. Simulated install layouts tested. Native Windows setup awaits verification. |
+
+[All four setup checks passed](https://github.com/DEVLlN/T3DotCode/actions/runs/50671263983). First setup took about 2–3 minutes on the macOS runners and 6–8 minutes on Windows. Your connection and hardware will affect those times. These checks built the exact frontend versions, verified the bundled Dot bridge and tested discovery against simulated app layouts. The macOS desktop integration test used a simulated Dot. Live sign-in, calls and computer control still depend on your account and have not been verified in this public build.
 
 These three versions have pinned source checksums. Other released versions use their exact official GitHub tag and require compatible frontend code and build tools. Setup stops if the tag is missing or the changes cannot be applied cleanly. Custom forks may differ from their release tag. There is no automatic switch to a different T3 version.
 

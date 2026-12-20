@@ -70,6 +70,10 @@ function Grants({ id }: { id: EnvironmentId }) {
 }
 
 const tasks = {
+  preferCodex:
+    "For future computer tasks on this environment, prefer the T3 Code plugin and Codex CLI instead of the desktop ChatGPT connection. Check the exact environment ID and orchestrator_capabilities before launching. If available, use t3_thread_launch with a verified Codex modelSelection, a new scratch workspace, and runtimeMode approval-required. Keep approvals in T3. Stop if the target is unavailable, and never substitute another computer. Tell me whether you can remember this preference. Do not start a task now.",
+  codex:
+    "Use T3’s Codex CLI provider for this task, without relying on the ChatGPT desktop app. Verify an enabled Codex model on the selected T3 server with orchestrator_capabilities. Stop if the environment or model is unavailable. Use t3_thread_launch with that exact modelSelection, runtimeMode approval-required and a fresh scratch workspace. If the task is missing, ask for it first. Never bypass approvals. Follow progress with t3_thread_read, report the thread link and summarize the result. If computer use is unavailable, say so.\n\n",
   check:
     "Report the environment name, platform and which T3 actions are available to you. Do not change anything.",
   projects: "List my T3 projects on that environment. Do not change anything.",
@@ -93,8 +97,9 @@ export function environmentDraft(id: string, action: Action, draft: string) {
   // are never interpolated into an instruction. Only the environment ID travels.
   if (!/^[a-zA-Z0-9._:-]{1,160}$/.test(id)) return null;
   const prefix = `Use the T3 Code plugin for environment "${id}". Verify the ID with t3_environment_read first. Stop on mismatch or failure. Target only this ID.\n\n`;
-  if (action !== "custom" && draft.length > 0) return null;
-  const result = prefix + (action === "custom" ? draft : tasks[action]);
+  if (action !== "custom" && action !== "codex" && draft.length > 0) return null;
+  const result =
+    prefix + (action === "custom" ? draft : tasks[action] + (action === "codex" ? draft : ""));
   return draft.startsWith("Use the T3 Code plugin for environment ") || result.length > 16000
     ? null
     : result;
@@ -131,6 +136,8 @@ export default function DotEnvironments({
     ["threads", ListChecks, gt`Review threads`],
     ["preferences", Settings2, gt`Show preferences`],
     ["links", Network, gt`Linked machines`],
+    ["codex", MessageSquarePlus, gt`Use Codex CLI`],
+    ["preferCodex", Settings2, gt`Prefer Codex CLI`],
     ["launch", MessageSquarePlus, gt`Start a thread`],
     ["change", SlidersHorizontal, gt`Change a preference`],
     ["custom", Pencil, draft ? gt`Use my draft` : gt`Write a request`],

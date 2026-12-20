@@ -181,7 +181,7 @@ async function dotDocument(action, expected) {
       (e) => e.getClientRects().length && !e.closest('[hidden],[inert],[aria-hidden="true"]'),
     );
   let editor = currentEditor();
-  if (!editor || !editor.getClientRects().length) {
+  if (!(action === "file" && expected.ref) && (!editor || !editor.getClientRects().length)) {
     const login =
       document.querySelector(
         '[data-testid="login-button"],a[href*="/auth/login"],iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-form',
@@ -561,15 +561,22 @@ async function dotDocument(action, expected) {
       (row) => !row.closest(".reply-chain-panel,.reply-chain-focus-panel"),
     );
   let rows = allRows();
+  let cursor;
   // Older pages are read on a dedicated, disposable view. Keep the live
   // composer at the newest message and never advance past a missing anchor.
   if (action === "older") {
     if (!sameRoom() || !expected.before) return null;
     const before = () => rows.findIndex((r) => r.dataset.messageId === expected.before);
-    for (let i = 0; i < 20 && before() <= 0; i++) {
+    for (let i = 0; i < 40 && before() <= 0; i++) {
       const anchor = rows[0];
       if (!anchor) break;
-      if (i === 0 || i === 10) {
+      if (
+        i >= 20 &&
+        before() === 0 &&
+        !document.querySelector("[aria-busy=true],[role=progressbar]")
+      )
+        break;
+      if (i % 10 === 0) {
         let scroller = anchor.parentElement;
         while (
           scroller &&
@@ -586,8 +593,11 @@ async function dotDocument(action, expected) {
       rows = allRows();
     }
     const index = before();
+    if (index === 0 && document.querySelector("[aria-busy=true],[role=progressbar]"))
+      return { state: "loading" };
     if (index < 0) return { state: "gap", messages: [] };
     rows = rows.slice(Math.max(0, index - 100), index);
+    cursor = rows[0]?.dataset.messageId;
   } else if (action === "read") rows = rows.slice(-150);
 
   function attachmentsFor(row) {
@@ -614,6 +624,172 @@ async function dotDocument(action, expected) {
         .slice(0, 255);
       return { name, image, node };
     });
+  }
+  // Only provider-owned controls in a single, incoming, live request are eligible.
+  // Match the complete question and alternatives again at decision time.
+  function requestFor(row) {
+    if (!row || row.matches(".self:not(.assistant)")) return null;
+    const label = (el) =>
+      (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+    const candidates = row.querySelectorAll('button,[role="button"]');
+    if (candidates.length < 2) return null;
+    const buttons = [...candidates].filter(
+      (el) =>
+        el.closest(".message-row") === row &&
+        el.getClientRects().length &&
+        !el.closest(
+          "a,form,.message-text,.reply-reference,.message-reactions,.message-inline-actions,code,pre,[inert],[hidden],[aria-hidden=true]",
+        ) &&
+        !el.matches(":disabled,[aria-disabled=true]") &&
+        getComputedStyle(el).visibility === "visible" &&
+        !el.querySelector("button,[role=button]"),
+    );
+    const yes =
+      /^(?:always allow|allow(?: once| this time| for this session| your dot to access this app)?|approve(?: once| for this session)?|confirm|accept|continue)$/i;
+    const no = /^(?:deny|decline|reject|cancel|don['’]t allow|not now|skip)$/i;
+    const nodes = buttons.filter((b) => yes.test(label(b)) || no.test(label(b)));
+    if (!nodes.length) return null;
+    const choices = nodes.map(label);
+    if (
+      !choices.some((c) => yes.test(c)) ||
+      !choices.some((c) => no.test(c)) ||
+      choices.length > 8 ||
+      new Set(choices).size !== choices.length
+    )
+      return null;
+    let card = nodes[0].parentElement;
+    while (card && row.contains(card)) {
+      if (nodes.every((b) => card.contains(b))) {
+        const clone = card.cloneNode(true);
+        clone
+          .querySelectorAll(
+            "button,[role=button],svg,script,style,.message-inline-actions,.reply-reference,[hidden],[aria-hidden=true]",
+          )
+          .forEach((n) => n.remove());
+        clone.querySelectorAll("div,p,section,br,li,h2,h3").forEach((n) => n.after("\n"));
+        const prompt = clone.textContent
+          .replace(/[ \t]+/g, " ")
+          .replace(/ *\n\s*/g, "\n")
+          .trim();
+        if (prompt.length >= 5 && prompt.length <= 8000) {
+          if (
+            card.querySelector("input,textarea,select,[contenteditable=true]") ||
+            buttons.some((b) => card.contains(b) && !nodes.includes(b))
+          )
+            return null;
+          const key = JSON.stringify([row.dataset.messageId, prompt, choices]);
+          return { nodes, card, data: { prompt, choices, key } };
+        }
+      }
+      card = card.parentElement;
+    }
+    return null;
+  }
+  if (action === "decide") {
+    if (!sameRoom() || rows.filter((r) => r.dataset.messageId === expected.id).length !== 1)
+      return null;
+    const row = findRow(expected.id);
+    const req = requestFor(row);
+    if (
+      !req ||
+      req.data.key !== expected.key ||
+      !Number.isSafeInteger(expected.index) ||
+      req.data.choices[expected.index] !== expected.label ||
+      !req.nodes[expected.index]
+    )
+      return { state: "stale" };
+    if (row.dataset.t3Decided === req.data.key) return { state: "pending" };
+    row.dataset.t3Decided = req.data.key;
+    req.nodes[expected.index].click();
+    for (let i = 0; i < 16; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 125));
+      if (!sameRoom()) return null;
+      const next = findRow(expected.id);
+      if (!next || requestFor(next)?.data.key !== expected.key) return { state: "changed" };
+    }
+    return { state: "pending" };
+  }
+  if (action === "file") {
+    if (!sameRoom() || !Number.isSafeInteger(expected.index)) return null;
+    const row = findRow(expected.id);
+    const output = expected.ref && window[Symbol.for("t3dot.panel")]?.get(expected.ref);
+    if (
+      expected.ref &&
+      (!output ||
+        output.category !== "outputs" ||
+        !output.el.isConnected ||
+        !output.root.contains(output.el) ||
+        output.label !== expected.name ||
+        !output.el.getClientRects().length)
+    )
+      return null;
+    const card = output
+      ? { node: output.el, name: output.label }
+      : row && attachmentsFor(row)[expected.index];
+    if (!card || card.name !== expected.name || card.node.closest(".message-text,.reply-reference"))
+      return null;
+    const a = card.node.matches("a[download]") ? card.node : card.node.querySelector("a[download]");
+    const url = URL.parse(
+      a?.href || card.image?.currentSrc || card.node.querySelector("video,audio")?.currentSrc || "",
+    );
+    if (
+      !url ||
+      url.username ||
+      url.password ||
+      !(
+        (url.protocol === "blob:" && url.origin === location.origin) ||
+        (url.protocol === "https:" &&
+          (url.origin === location.origin || url.hostname.endsWith(".oaiusercontent.com")))
+      )
+    )
+      return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        credentials: "same-origin",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
+      const mime = res.headers.get("content-type")?.split(";")[0].toLowerCase();
+      const limit = 12 * 1024 * 1024;
+      if (
+        !res.ok ||
+        !res.body ||
+        Number(res.headers.get("content-length")) > limit ||
+        !/^(?:text\/(?:plain|markdown|csv)|application\/(?:pdf|json|octet-stream)|image\/(?:jpeg|webp|png|gif)|audio\/(?:mpeg|ogg|wav|mp4)|video\/(?:mp4|webm))$/.test(
+          mime,
+        )
+      )
+        return null;
+      const reader = res.body.getReader(),
+        chunks = [];
+      let size = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if ((size += value.length) > limit) {
+          await reader.cancel();
+          return null;
+        }
+        chunks.push(value);
+      }
+      if (!sameRoom() || (!output && findRow(expected.id) !== row) || !card.node.isConnected)
+        return null;
+      const data = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(new Blob(chunks, { type: mime }));
+      });
+      return { state: "file", data };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
   }
   if (action === "download" || action === "review") {
     if (!sameRoom()) return false;
@@ -874,7 +1050,8 @@ async function dotDocument(action, expected) {
           ".message-content-presentation,[data-orbit-message-parts],[data-dot-selectable-message],[data-fitted-message-text]",
         ) ??
         body.querySelector(".message-bubble");
-      const message = messageText(content, self);
+      const request = !self && requestFor(el)?.data;
+      const message = request ? { text: request.prompt } : messageText(content, self);
       // Only site-rendered, enabled interactive controls outside authored text.
       // Opening the card never presses a decision button.
       const review =
@@ -945,7 +1122,7 @@ async function dotDocument(action, expected) {
               text: calls.map((c) => [c.label, c.summary].filter(Boolean).join("\n")).join("\n"),
             }
           : message),
-        ...(review && { review }),
+        ...(request ? { request } : review && { review }),
         ...(reactions.length && { reactions }),
         ...(ownReaction && { ownReaction }),
         ...(replyTo && { replyTo }),
@@ -956,7 +1133,7 @@ async function dotDocument(action, expected) {
       };
     })
     .filter((m) => m.text || m.attachment || m.delivery);
-  if (action === "older") return { state: "page", messages };
+  if (action === "older") return { state: "page", messages, cursor };
   const { name, icon } = await identity();
   return {
     state: "ready",

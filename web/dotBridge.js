@@ -277,7 +277,7 @@ export function createDotBridge(preview, environmentId) {
         if (
           v.ready &&
           v.url === origin + d.path &&
-          (await execute(v, page, "check"))?.state === "ready"
+          (reuse || (await execute(v, page, "check"))?.state === "ready")
         ) {
           const opened = target
             ? await execute(v, page, "transcript", { room: d.path, ...target })
@@ -327,19 +327,48 @@ export function createDotBridge(preview, environmentId) {
       clearExtras();
       return true;
     }
+    if (action === "decide" || action === "file") {
+      const currentMessage = d.last.messages.find((m) => m.id === args.id);
+      if (
+        action === "decide" &&
+        (!document.hasFocus() ||
+          !currentMessage?.request ||
+          currentMessage.request.key !== args.key ||
+          currentMessage.request.choices[args.index] !== args.label)
+      )
+        return { state: "stale" };
+      const source = action === "file" && args.ref ? inspector : currentMessage ? d : archive;
+      if (!source) return null;
+      const result = await execute(source, page, action, { ...args, room: d.path });
+      return valid() ? result : null;
+    }
     if (action === "review" || action === "download") {
       const source = d.last.messages.some((m) => m.id === args.id) ? d : archive;
       if (!source) return null;
       const ok = await execute(source, page, action, { ...args, room: d.path });
       if (!valid()) return null;
-      if (action === "download" && ok === true) return { state: "requested" };
+      if (action === "download") return ok === true ? { state: "requested" } : null;
       if (source === d) d.review = true;
       source.show(true);
       return { state: ok === true ? "opened" : "locate" };
     }
     const history = action === "older";
+    const panel = [
+      "dashboard",
+      "customPanel",
+      "schedulePanel",
+      "behaviorPanel",
+      "memoryPanel",
+      "contactPanel",
+      "optionsPanel",
+      "panelRead",
+      "panelAction",
+    ].includes(action);
+    const reuse = action === "panelRead" || action === "panelAction";
+    if (reuse && !inspector) return null;
     if (
       !history &&
+      !panel &&
       ![
         "tasks",
         "timeline",
@@ -360,7 +389,7 @@ export function createDotBridge(preview, environmentId) {
     const route = Object.hasOwn(routes, action) ? routes[action] : d.path;
     let v = history ? archive : inspector;
     if (v?.visible) return null;
-    if (!v || (!history && action !== "timeline")) {
+    if (!v || (!history && !reuse && action !== "timeline")) {
       v?.panel.remove();
       v = createGuest(d.config, origin + route, history ? "Dot history" : "Dot controls", () => {
         v.panel.remove();
@@ -379,14 +408,14 @@ export function createDotBridge(preview, environmentId) {
       if (
         v.ready &&
         v.url === origin + d.path &&
-        (await execute(v, page, "check"))?.state === "ready"
+        (reuse || (await execute(v, page, "check"))?.state === "ready")
       ) {
         const result = await execute(v, history ? page : workspace, action, {
           ...args,
           room: d.path,
         });
         if (!alive()) return null;
-        if (!history && action !== "tasks" && action !== "schedules") v.show(true);
+        if (!history && !panel && action !== "tasks" && action !== "schedules") v.show(true);
         return result || (v.visible ? { state: "profile" } : null);
       }
       await wait(150);

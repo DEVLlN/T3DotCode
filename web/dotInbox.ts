@@ -58,6 +58,8 @@ export function useDotInbox(
   const active = useDotAlerts() && direct;
   const last = useRef<string[]>([]);
   const working = useRef(false);
+  const requests = useRef(new Set<string>());
+  const previousRoom = useRef("");
   const openRef = useRef(open);
   useEffect(() => {
     openRef.current = open;
@@ -77,13 +79,28 @@ export function useDotInbox(
     function observe(value: Snapshot) {
       if (value.state === "login") {
         last.current = [];
+        requests.current.clear();
+        previousRoom.current = "";
         working.current = false;
         unread = 0;
         notify();
         return;
       }
       if (value.state !== "ready" || value.refreshing) return;
-      const count = newReplies(last.current, value.messages);
+      if (previousRoom.current !== value.room) {
+        last.current = [];
+        working.current = false;
+        requests.current.clear();
+        previousRoom.current = value.room;
+      }
+      const current = new Set(value.messages.flatMap((m) => (m.request ? [m.request.key] : [])));
+      const changed = value.messages.filter(
+        (m) => m.request && last.current.includes(m.id) && !requests.current.has(m.request.key),
+      ).length;
+      const approval =
+        last.current.length > 0 && [...current].some((k) => !requests.current.has(k));
+      requests.current = current;
+      const count = Math.max(approval ? 1 : 0, newReplies(last.current, value.messages) + changed);
       const finished =
         working.current &&
         !value.activity &&
@@ -96,9 +113,12 @@ export function useDotInbox(
         notify();
         try {
           if (Notification.permission === "granted") {
-            const note = new Notification(count ? "New Dot reply" : "Dot activity ended", {
-              tag: "t3-dot",
-            });
+            const note = new Notification(
+              approval ? "Dot needs your decision" : count ? "New Dot reply" : "Dot activity ended",
+              {
+                tag: "t3-dot",
+              },
+            );
             note.onclick = () => {
               window.focus();
               openRef.current();

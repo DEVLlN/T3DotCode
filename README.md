@@ -60,15 +60,23 @@ Use **Manage access** to review or revoke a connection on the selected machine. 
 
 The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to ten files totaling 25 MB, subject to ChatGPT limits. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
 
-This is a **preview**. It reads ChatGPT's rendered Dot page, so site changes, localization, account features and browser restrictions can affect behavior. English control labels work best. The conversation starts with the latest 150 visible rows. Search and Files can fetch earlier pages of up to 100 rows while ChatGPT keeps the anchor message available.
+### Dot workspace
 
-Open **Dot options** for the following controls.
+Click your Dot’s avatar to see its profile, current status, contact shortcuts, browser, devices, activity and outputs. The panel reads the signed-in Dot page. Device status, availability, actions and schedules come from ChatGPT. English labels work best. Missing controls, site changes and account restrictions can limit the integration.
 
-- **Activity** shows task titles and requests that need review. Select a task to find it on ChatGPT’s timeline. **Scheduled** lists visible schedules and opens the official controls for editing, pausing, resuming and deleting them.
-- **Search** and **Files** cover loaded messages and attachments. Downloads depend on the original file still being available and the host’s download policy.
-- **Dot settings** opens ChatGPT’s own controls for appearance, behavior, memory, plugins, contact details, passwords, computers and pausing Dot. Pair a local computer in the official ChatGPT desktop app. If a shortcut cannot find its destination, use the profile in the window that opens. The add-on never approves a request or changes account settings automatically.
-- **Background alerts** are optional. While T3 runs, the add-on checks for new messages every 30 seconds with the panel closed. The sidebar counts new replies, and desktop alerts omit conversation content.
-- **Show call controls** opens the active call in ChatGPT. The composer also supports additional emoji from ChatGPT’s reaction picker. Responses can display tables and math.
+- **Activity** opens task details, progress and available actions in T3. A request with a recognizable question and decision buttons shows each choice in the conversation. T3 checks the room, incoming message, question and all options again before submitting your exact choice. It never retries a decision. An unsupported request can still require review in ChatGPT.
+- **Scheduled** shows exposed schedules and controls. Open a schedule to edit its fields, pause, resume or delete it where offered. Apply field changes, then use Save if the form offers it. Create a schedule in chat starts an editable draft.
+- **Search** and **Files** start with the latest 150 rendered messages. Search all history walks earlier pages until ChatGPT stops returning rows. You can stop and continue. A missing anchor pauses the search. The index lives in the open panel and can only cover history the site makes available.
+- **Files** can preview images, text, PDFs, audio and video. Direct previews use supported file types up to 12 MiB and show the first 500 KiB of text. A file must still be accessible from the signed-in page. Download uses the host’s file handling. When direct bytes aren't available for a message attachment, T3 tries its original download control.
+- **Dot settings** includes appearance, behavior, memory, contact details and pause controls. Sensitive setup such as password management or linking a service stays in the provider’s own UI.
+- **Background alerts** are optional. With T3 running, a closed Dot panel checks every 30 seconds for replies, requests and completed activity. Alerts omit conversation text.
+- **Show call controls** opens an active call. The composer supports replies, reactions, attachments and dictation. Responses can display tables and math.
+
+### Use Codex CLI with the ChatGPT desktop window closed
+
+**Run with Codex CLI** starts a separate scratch thread using T3’s enabled Codex provider on the displayed primary environment. Review the target and instructions. Start background task uses approval-required mode. The thread runs under T3 and does not require a ChatGPT desktop window. The CLI must remain installed. Review any T3 permissions in the new thread. A Dot computer request can also open this form. Launching a task leaves that request unchanged and keeps the result in T3.
+
+For Dot-managed work, choose **T3 environments → Use Codex CLI** to prepare a request for a specific machine. **Prefer Codex CLI** drafts a routing preference for future tasks. Review and send the draft. These options depend on the connected T3 plugin reaching the selected environment with permission to launch threads. If the server is unlinked, use the local task button or connect the right server. Codex's available tools and OS permissions determine whether it can control desktop apps. A ChatGPT computer-use permission only applies to its own connection.
 
 A text draft without attachments can survive a window reload in session storage when the same conversation and reply target are still identifiable. If a reply cannot be prepared, the draft stays editable. **Use quoted text** converts it to a plain quote for review. Sending still requires your action.
 

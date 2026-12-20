@@ -18,6 +18,7 @@ export type DotPart =
 export type DotCall = { label: string; summary: string; transcript: boolean };
 
 export type DotMessage = {
+  request?: { key: string; prompt: string; choices: string[] };
   review?: string;
   calls?: DotCall[];
   createdAt?: string;

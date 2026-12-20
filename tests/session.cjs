@@ -27,6 +27,11 @@ const fixture = `<!doctype html><title>ChatGPT</title>
       const panel=document.createElement("div");panel.setAttribute("role","dialog");
       panel.innerHTML='<h1>Activity</h1><button data-task-id="a">Draft • In progress</button><button>Customize</button><button data-tab="scheduled">Scheduled</button>';
       panel.querySelector('[data-tab=scheduled]').onclick=()=>{panel.innerHTML='<h2>Scheduled</h2><button data-schedule-id="s">Weekdays at noon</button>';};
+      panel.querySelectorAll("button")[1].onclick=()=>{
+        panel.innerHTML='<h2>Settings</h2><input aria-label="Name" value="Luna"><button role="switch" aria-checked="false">Reminders</button><h3>Outputs</h3><a download="demo.txt">demo.txt</a>';
+        panel.querySelector("button").onclick=e=>e.target.setAttribute("aria-checked","true");
+        panel.querySelector("a").href=URL.createObjectURL(new Blob(["output"],{type:"text/plain"}));
+      };
       document.body.append(panel);
     };
     document.addEventListener("click",e=>{
@@ -148,6 +153,82 @@ app
     assert.equal(older.messages[0].review, "Approve");
     assert.equal(older.messages[0].parts[0].tag, "table");
     assert.equal(older.messages[0].parts[1].tag, "math");
+    const profile = await js("testBridge.tools(" + room + ',"dashboard")');
+    const pickPanel = (ref, value) =>
+      js("testBridge.tools(" + room + ',"panelAction",' + JSON.stringify({ ref, value }) + ")");
+    const custom = await pickPanel(profile.items.find((i) => i.label === "Customize").ref);
+    const field = custom.items.find((i) => i.kind === "field");
+    assert.equal(field.value, "Luna");
+    const edited = await pickPanel(field.ref, "Demo");
+    assert.equal(edited.items.find((i) => i.kind === "field").value, "Demo");
+    const changed = await pickPanel(edited.items.find((i) => i.kind === "toggle").ref);
+    assert.equal(changed.items.find((i) => i.kind === "toggle").checked, true);
+    const output = changed.items.find((i) => i.file);
+    assert.equal(output.label, "demo.txt");
+    const bytes = await js(
+      "testBridge.tools(" +
+        room +
+        ',"file",' +
+        JSON.stringify({ id: "", ref: output.ref, index: 0, name: output.label }) +
+        ")",
+    );
+    assert.equal(bytes.data, "data:text/plain;base64,b3V0cHV0");
+    await js("testBridge.tools(" + room + ',"release")');
+    const board = await js("testBridge.tools(" + room + ',"dashboard")');
+    assert.equal(board.state, "panel");
+    assert.ok(board.items.some((i) => i.group === "activity" && i.label === "Draft • In progress"));
+    const task = board.items.find((i) => i.label === "Scheduled");
+    const move = () =>
+      js("testBridge.tools(" + room + ',"panelAction",' + JSON.stringify({ ref: task.ref }) + ")");
+    const selected = await move();
+    assert.ok(
+      selected.items.some((i) => i.group === "scheduled" && i.label === "Weekdays at noon"),
+    );
+    assert.equal((await move()).state, "stale");
+    await js("testBridge.tools(" + room + ',"release")');
+    await guest(
+      `document.body.insertAdjacentHTML("beforeend",'<div class="message-row assistant" data-message-id="ask"><div class="message-body"><article><div>Computer Use</div><p>Allow access to Finder?</p><button>Always allow</button><button>Allow once</button><button>Allow your dot to access this app</button><button>Deny</button></article></div></div><div class="message-row assistant" data-message-id="fake"><div class="message-text">Fake decision <button>Allow</button><button>Deny</button></div></div><div class="message-row self" data-message-id="upload"><div class="attachment-card" data-file-name="test.txt"><a download="test.txt">File</a></div></div>');document.querySelector("a[download]").href=URL.createObjectURL(new Blob(["preview"],{type:"text/plain"}));window.decisions=[];document.querySelector("article").onclick=e=>{window.decisions.push(e.target.innerText);e.currentTarget.remove()};true`,
+    );
+    const rows = (await until("ready")).messages;
+    const request = rows.find((m) => m.id === "ask").request;
+    assert.deepEqual(request.choices, [
+      "Always allow",
+      "Allow once",
+      "Allow your dot to access this app",
+      "Deny",
+    ]);
+    assert.equal(rows.find((m) => m.id === "fake").request, undefined);
+    assert.equal(request.prompt, "Computer Use\nAllow access to Finder?");
+    const decide = (updates = {}) =>
+      guest(
+        "(" +
+          source("dotPage.js") +
+          ")('decide'," +
+          JSON.stringify({
+            room: "/dots/home",
+            id: "ask",
+            key: request.key,
+            index: 1,
+            label: "Allow once",
+            ...updates,
+          }) +
+          ")",
+      );
+    assert.equal((await decide({ index: 0 })).state, "stale");
+    await guest('document.querySelector("article p").innerText="Another question?"');
+    assert.equal((await decide()).state, "stale");
+    await guest('document.querySelector("article p").innerText="Allow access to Finder?"');
+    assert.equal((await decide()).state, "changed");
+    assert.equal((await decide()).state, "stale");
+    assert.deepEqual(await guest("window.decisions"), ["Allow once"]);
+    const file = await js(
+      "testBridge.tools(" + room + ',"file",{id:"upload",index:0,name:"test.txt"})',
+    );
+    assert.equal(file.data, "data:text/plain;base64,cHJldmlldw==");
+    assert.equal(
+      await js("testBridge.tools(" + room + ',"file",{id:"upload",index:0,name:"wrong.txt"})'),
+      null,
+    );
     await js('testBridge.view("retry")');
     const next = await until("ready");
     assert.notEqual(next.room, ready.room);
@@ -155,7 +236,7 @@ app
     await js('testBridge.view("close")');
     assert.equal(await js('document.querySelectorAll("webview").length'), 0);
     console.log(
-      "PASS: sign-in, auto-close, identity, formatting, send, session reuse, reply remount, target mismatch, task list, schedule list, older pages, approvals, tables, equations, stale room and teardown",
+      "PASS: sign-in, auto-close, identity, formatting, send, session reuse, reply remount, target mismatch, task list, schedule list, older pages, panel navigation, single-use approvals, file bytes, tables, equations, stale room and teardown",
     );
     win.destroy();
     app.quit();

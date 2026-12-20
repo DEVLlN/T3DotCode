@@ -146,3 +146,13 @@ it("prepares management requests for review without changing existing text", () 
   expect(environmentDraft("env-123", "launch", "")).toContain("before launching");
   expect(environmentDraft("env-123", "change", "existing")).toBeNull();
 });
+
+it("prepares a scoped Codex CLI delegation without starting it or requesting full access", () => {
+  const draft = environmentDraft("local-1", "codex", "Summarize my workspace.");
+  expect(draft).toContain('environment "local-1"');
+  expect(draft).toContain("t3_thread_launch");
+  expect(environmentDraft("local-1", "preferCodex", "")).toContain("Do not start a task now");
+  expect(draft).toContain("approval-required");
+  expect(draft).toContain("Summarize my workspace.");
+  expect(environmentDraft("bad\nserver", "codex", "")).toBeNull();
+});

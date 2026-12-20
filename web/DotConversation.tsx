@@ -1,3 +1,5 @@
+import { DotApproval } from "./DotApproval";
+import type { PanelResult } from "./DotPanel";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, T } from "gt-react";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -122,8 +124,17 @@ declare global {
       tools?: (
         room: string,
         action: string,
-        args?: { id?: string; name?: string; index?: number; label?: string; before?: string },
-      ) => Promise<{ state: string; messages?: DotMessage[]; tasks?: string[] } | null>;
+        args?: {
+          key?: string;
+          ref?: string;
+          value?: string;
+          id?: string;
+          name?: string;
+          index?: number;
+          label?: string;
+          before?: string;
+        },
+      ) => Promise<PanelResult | null>;
       watchActivity?: (room: string) => Promise<boolean>;
       read: (local?: boolean) => Promise<Snapshot>;
       view?: (
@@ -632,6 +643,23 @@ export function DotConversation() {
             room={room}
             rows={messages}
             initial={workspace}
+            draft={draft}
+            schedule={() => {
+              setWorkspace(null);
+              if (!draft) setDraft("Schedule this task: ");
+              else
+                setNotice(
+                  "Your draft is still here. Ask your Dot to schedule it and include a time.",
+                );
+            }}
+            call={() => {
+              setWorkspace(null);
+              void control("call");
+            }}
+            computer={() => {
+              setWorkspace(null);
+              setComputerRoom(room);
+            }}
             activity={activity ? activityText : undefined}
             close={() => setWorkspace(null)}
             environments={() => {
@@ -943,7 +971,19 @@ export function DotConversation() {
                                   ))}
                                 </div>
                               )}
-                              {m.calls?.length ? (
+                              {m.request ? (
+                                <DotApproval
+                                  key={m.request.key}
+                                  suggested={
+                                    messages
+                                      .slice(0, rowIndex)
+                                      .findLast((r) => r.self && !r.delivery)?.text
+                                  }
+                                  room={room}
+                                  message={m}
+                                  disabled={sending || !ready || !direct}
+                                />
+                              ) : m.calls?.length ? (
                                 m.calls.map((call, index) => (
                                   <DotCallCard
                                     key={JSON.stringify([room, m.id, index, call.label])}

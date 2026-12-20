@@ -33,6 +33,9 @@ import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
 import { useDotPanel } from "./useDotPanel";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
+import type { Section } from "./DotWorkspace";
+import { useDotInbox, useWindowDraft } from "./dotInbox";
+const DotWorkspace = lazy(() => import("./DotWorkspace"));
 const DotEnvironments = lazy(() => import("./DotEnvironments"));
 
 const dotClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -116,6 +119,11 @@ type Snapshot = DotProfile & {
 declare global {
   interface Window {
     dotChat?: {
+      tools?: (
+        room: string,
+        action: string,
+        args?: { id?: string; name?: string; index?: number; label?: string; before?: string },
+      ) => Promise<{ state: string; messages?: DotMessage[]; tasks?: string[] } | null>;
       watchActivity?: (room: string) => Promise<boolean>;
       read: (local?: boolean) => Promise<Snapshot>;
       view?: (
@@ -160,6 +168,7 @@ export function DotConversation() {
   }
   const visible = full || opened;
   const panel = useDotPanel(full);
+  const [workspace, setWorkspace] = useState<Section | null>(null);
   const [showEnvironments, setShowEnvironments] = useState(false);
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [draft, setDraft] = useState("");
@@ -205,11 +214,15 @@ export function DotConversation() {
       return;
     }
     if (
-      next.length > 5 ||
+      next.length > (snapshot.chrome ? 5 : 10) ||
       next.some((f) => !f.size) ||
-      next.reduce((sum, f) => sum + f.size, 0) > 10 * 1024 * 1024
+      next.reduce((sum, f) => sum + f.size, 0) > (snapshot.chrome ? 10 : 25) * 1024 * 1024
     ) {
-      setNotice(gt`Choose up to five nonempty files totaling 10 MB.`);
+      setNotice(
+        snapshot.chrome
+          ? gt`Choose up to five nonempty files totaling 10 MB.`
+          : gt`Choose up to ten nonempty files totaling 25 MB.`,
+      );
       return;
     }
     if (files.length && fileRoom.current !== snapshot.room) {
@@ -553,6 +566,24 @@ export function DotConversation() {
     if (result.state === "submitted") setTimeout(uncertain, 12000);
     else uncertain();
   }
+  useDotInbox(snapshot, visible, direct, () => void navigate({ to: "/dot" }));
+  useWindowDraft(
+    snapshot,
+    draft,
+    reply?.id,
+    sending || review || !!files.length,
+    (text, target) => {
+      if (snapshot.state !== "ready" || draft || files.length || reply) return;
+      if (target)
+        setReply({
+          id: target.id,
+          room: snapshot.room,
+          author: target.self ? gt`You` : name || "Dot",
+          text: target.text,
+        });
+      setDraft(text);
+    },
+  );
   if (!visible) return null;
   const ready = snapshot.state === "ready" && !snapshot.refreshing;
   const activity = ready && !snapshot.calling ? snapshot.activity : null;
@@ -594,6 +625,22 @@ export function DotConversation() {
           : "relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
       }
     >
+      {workspace && ready && bridge?.tools && (
+        <Suspense fallback={null}>
+          <DotWorkspace
+            key={room}
+            room={room}
+            rows={messages}
+            initial={workspace}
+            activity={activity ? activityText : undefined}
+            close={() => setWorkspace(null)}
+            environments={() => {
+              setWorkspace(null);
+              setShowEnvironments(true);
+            }}
+          />
+        </Suspense>
+      )}
       {showEnvironments && (
         <Suspense fallback={null}>
           <DotEnvironments
@@ -665,7 +712,19 @@ export function DotConversation() {
         }
       >
         {full && <SidebarTrigger />}
-        <DotIcon className="size-6 shrink-0" />
+        {ready && direct && bridge?.tools ? (
+          <button
+            type="button"
+            className="flex size-6 shrink-0 rounded-full [-webkit-app-region:no-drag]"
+            aria-label="Open Dot activity"
+            title="Activity"
+            onClick={() => setWorkspace("Activity")}
+          >
+            <DotIcon className="size-6 shrink-0" />
+          </button>
+        ) : (
+          <DotIcon className="size-6 shrink-0" />
+        )}
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name || gt`ChatGPT Dot`}</h1>
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
           {direct && ready && bridge?.control && (
@@ -691,6 +750,22 @@ export function DotConversation() {
                 <Ellipsis />
               </MenuTrigger>
               <MenuPopup align="end" width="content">
+                {ready &&
+                  direct &&
+                  bridge?.tools &&
+                  (snapshot.calling ? (
+                    <MenuItem onClick={() => void bridge.tools?.(room, "callPanel")}>
+                      Show call controls
+                    </MenuItem>
+                  ) : (
+                    (["Activity", "Scheduled", "Search", "Files", "Dot settings"] as const).map(
+                      (tab) => (
+                        <MenuItem key={tab} onClick={() => setWorkspace(tab)}>
+                          {tab}
+                        </MenuItem>
+                      ),
+                    )
+                  ))}
                 <MenuItem onClick={() => setShowEnvironments(true)}>
                   <T>T3 environments</T>
                 </MenuItem>
@@ -833,6 +908,22 @@ export function DotConversation() {
                               }
                             >
                               <span className="sr-only">{m.self ? gt`You` : name || gt`Dot`}</span>
+                              {m.review && direct && bridge?.tools && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={sending || !ready}
+                                  onClick={async () => {
+                                    const result = await bridge
+                                      .tools?.(room, "review", { id: m.id })
+                                      .catch(() => null);
+                                    if (!result)
+                                      setNotice("Couldn’t open that request. Check Activity.");
+                                  }}
+                                >
+                                  Review in ChatGPT · {m.review}
+                                </Button>
+                              )}
                               {!!m.attachments?.length && (
                                 <div className="flex max-w-full flex-wrap gap-2 not-last:mb-1">
                                   {m.attachments.map((file, index) => (
@@ -891,37 +982,39 @@ export function DotConversation() {
                               )}
                             </div>
                           </div>
-                          {direct && bridge?.react && (m.canReply || m.canReact) && !m.delivery && (
-                            <DotMessageActions
-                              message={m}
-                              disabled={
-                                !ready ||
-                                sending ||
-                                connecting ||
-                                review ||
-                                reacting ||
-                                !!snapshot.calling
-                              }
-                              onReact={(emoji) => void react(m, emoji)}
-                              onReply={() => {
-                                setReply({
-                                  room,
-                                  id: m.id,
-                                  author: m.self ? gt`You` : name || gt`Dot`,
-                                  text: (
-                                    m.text ||
-                                    m.attachments?.map((file) => file.name).join(", ") ||
-                                    gt`Attachment`
-                                  )
-                                    .replace(/\s+/g, " ")
-                                    .trim()
-                                    .slice(0, 240),
-                                });
-                                setNotice("");
-                                textarea.current?.focus({ preventScroll: true });
-                              }}
-                            />
-                          )}
+                          {direct &&
+                            (m.canReply || (bridge?.react && m.canReact)) &&
+                            !m.delivery && (
+                              <DotMessageActions
+                                message={m}
+                                disabled={
+                                  !ready ||
+                                  sending ||
+                                  connecting ||
+                                  review ||
+                                  reacting ||
+                                  !!snapshot.calling
+                                }
+                                onReact={(emoji) => void react(m, emoji)}
+                                onReply={() => {
+                                  setReply({
+                                    room,
+                                    id: m.id,
+                                    author: m.self ? gt`You` : name || gt`Dot`,
+                                    text: (
+                                      m.text ||
+                                      m.attachments?.map((file) => file.name).join(", ") ||
+                                      gt`Attachment`
+                                    )
+                                      .replace(/\s+/g, " ")
+                                      .trim()
+                                      .slice(0, 240),
+                                  });
+                                  setNotice("");
+                                  textarea.current?.focus({ preventScroll: true });
+                                }}
+                              />
+                            )}
                         </div>
                         {m.self && !m.delivery && m.receipt && (
                           <div
@@ -1063,6 +1156,37 @@ export function DotConversation() {
                   }}
                 >
                   <T>Review ChatGPT draft</T>
+                </Button>
+              )}
+            {!sending &&
+              !review &&
+              notice &&
+              !savedDraft &&
+              reply &&
+              reply.room === room &&
+              reply.text && (
+                <Button
+                  variant="ghost"
+                  size="micro"
+                  onClick={() => {
+                    const quoted =
+                      reply.text
+                        .split("\n")
+                        .map((line) => "> " + line)
+                        .join("\n") +
+                      "\n\n" +
+                      draft;
+                    if (quoted.length > 16000) {
+                      setNotice("The quote is too long to include.");
+                      return;
+                    }
+                    setDraft(quoted);
+                    setReply(null);
+                    setNotice("");
+                    textarea.current?.focus();
+                  }}
+                >
+                  Use quoted text
                 </Button>
               )}
             {!sending && review && (

@@ -164,8 +164,23 @@ async function dotDocument(action, expected) {
     end.click();
     return { state: "ended" };
   }
-  const composer = document.querySelector('[data-role="composer"]');
-  const editor = composer?.querySelector('textarea,[contenteditable="true"]');
+  // A reply can replace the entire composer, including its editor.
+  const composerNode = () =>
+    [...document.querySelectorAll('[data-role="composer"]')].find(
+      (el) =>
+        !el.closest(
+          '[hidden],[inert],[aria-hidden="true"],.reply-chain-panel,.reply-chain-focus-panel',
+        ) &&
+        [...el.querySelectorAll('textarea,[contenteditable="true"]')].some(
+          (e) => e.getClientRects().length,
+        ),
+    );
+  let composer = composerNode();
+  const currentEditor = () =>
+    [...(composer?.querySelectorAll('textarea,[contenteditable="true"]') || [])].find(
+      (e) => e.getClientRects().length && !e.closest('[hidden],[inert],[aria-hidden="true"]'),
+    );
+  let editor = currentEditor();
   if (!editor || !editor.getClientRects().length) {
     const login =
       document.querySelector(
@@ -299,20 +314,32 @@ async function dotDocument(action, expected) {
     }
     return normalizeDraft(blocks.map(inline).join("\n"));
   }
-  const stagedFiles = () =>
-    composer.querySelector?.(
-      'button[aria-label^="Remove"],[data-testid*="remove-file"],[data-testid*="remove-attachment"]',
-    );
+  const fileSelector =
+    'button[aria-label^="Remove"]:not([data-action*="reply"]):not([aria-label*="reply" i]),[data-testid*="remove-file"],[data-testid*="remove-attachment"]';
+  const stagedFiles = () => composer.querySelector(fileSelector);
   const findRow = (id) =>
     [...document.querySelectorAll(".message-row[data-message-id]")].find(
       (row) =>
         row.dataset.messageId === id && !row.closest(".reply-chain-panel,.reply-chain-focus-panel"),
     );
   const messageAction = (row, kind) =>
-    row?.querySelector('.message-inline-actions button[data-action="' + kind + '"]:not(:disabled)');
+    row?.querySelector(
+      '.message-inline-actions button[data-action="' + kind + '"]:not(:disabled)',
+    ) ||
+    (kind === "reply" &&
+      row?.querySelector(
+        '.message-inline-actions button[aria-label="Reply" i]:not(:disabled),button[data-action="reply"]:not(:disabled):not(.message-text *)',
+      ));
   const sameRoom = () =>
     room === expected.room && location.pathname + location.search + location.hash === room;
   if (action === "react") {
+    if (
+      !/^\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*$/u.test(
+        expected.emoji,
+      ) &&
+      expected.emoji !== "‼️"
+    )
+      return false;
     if (!sameRoom()) return false;
     const row = findRow(expected.id);
     const trigger = messageAction(row, "toggle-reaction-picker");
@@ -332,8 +359,13 @@ async function dotDocument(action, expected) {
         if (!picker) continue;
         const choice = [...picker.querySelectorAll("button[aria-pressed]:not(:disabled)")].find(
           (button) =>
-            (button.getAttribute("aria-label") || "").includes(expected.emoji) &&
-            (button.getAttribute("aria-pressed") === "true") === expected.remove,
+            [
+              button.dataset.emoji,
+              button.innerText?.trim(),
+              ...(button.getAttribute("aria-label") || "").split(/\s+/),
+            ].some(
+              (t) => t && t.replaceAll("\uFE0F", "") === expected.emoji.replaceAll("\uFE0F", ""),
+            ) && (button.getAttribute("aria-pressed") === "true") === expected.remove,
         );
         if (!choice) continue;
         choice.click();
@@ -352,33 +384,63 @@ async function dotDocument(action, expected) {
         trigger.click();
     }
   }
-  const replyMarker = () => composer.querySelector('button[data-action="clear-reply"]');
+  const markerSelector =
+    'button[data-action="clear-reply"],button[data-action="cancel-reply"],button[aria-label="Cancel reply" i],button[aria-label="Remove reply" i],button[aria-label="Clear reply" i],[data-testid="composer-reply"],[data-reply-message-id],[data-reply-to-id],.reply-reference[data-message-id]';
+  function replyMarker() {
+    return (
+      (composer?.matches("[data-reply-to-id],[data-reply-message-id]") ? composer : null) ||
+      composer?.querySelector(markerSelector) ||
+      composer
+        ?.closest('form,[data-role="composer-container"],.composer-container')
+        ?.querySelector(markerSelector)
+    );
+  }
+  function markerId() {
+    const source = (
+      composer.closest('form,[data-role="composer-container"],.composer-container') || composer
+    ).querySelector(
+      '[data-reply-to-id],[data-reply-message-id],.reply-reference[data-message-id],[data-action="jump-reply"][data-message-id]',
+    );
+    return (
+      source?.dataset.replyToId ||
+      source?.dataset.replyMessageId ||
+      source?.dataset.messageId ||
+      replyMarker()?.dataset.messageId ||
+      composer.dataset.replyToId ||
+      composer.dataset.replyMessageId
+    );
+  }
   let marker = null;
+  const validReply = () => {
+    if (!marker) return !replyMarker() && !composer.hasAttribute("data-activity-reply-topic");
+    const current = replyMarker(),
+      id = markerId();
+    return (
+      !!current &&
+      (id ? id === expected.replyId : current === marker) &&
+      (!composer.hasAttribute("data-activity-reply-topic") || id === expected.replyId)
+    );
+  };
   if (action === "files" || action === "write") {
     if (!sameRoom() || replyMarker() || composer.hasAttribute("data-activity-reply-topic"))
       return { state: "busy" };
     if (expected.replyId) {
-      const row = findRow(expected.replyId);
-      const reply = messageAction(row, "reply");
+      const reply = messageAction(findRow(expected.replyId), "reply");
       if (!reply || draft() || stagedFiles() || editor.disabled || editor.readOnly)
         return { state: "busy" };
       reply.click();
-      for (let i = 0; i < 30 && !replyMarker(); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        if (!sameRoom() || !editor.isConnected) return { state: "busy" };
+      for (const end = Date.now() + 3200; Date.now() < end;) {
+        await new Promise((r) => setTimeout(r, 50));
+        if (!sameRoom()) return { state: "busy" };
+        composer = composerNode();
+        editor = currentEditor();
+        if (!editor || editor.disabled || editor.readOnly || !replyMarker()) continue;
+        marker = replyMarker();
+        if (markerId() && markerId() !== expected.replyId) return { state: "busy" };
+        if (validReply() && !draft() && !stagedFiles()) break;
+        marker = null;
       }
-      marker = replyMarker();
-      // The native composer must enter reply mode on this exact row.
-      // Never downgrade a failed reply to an ordinary message.
-      if (
-        !marker ||
-        !sameRoom() ||
-        findRow(expected.replyId) !== row ||
-        (marker.dataset.messageId && marker.dataset.messageId !== expected.replyId)
-      ) {
-        if (marker && !draft() && sameRoom()) marker.click();
-        return { state: "busy" };
-      }
+      if (!marker || !validReply()) return { state: "busy" };
       editor.focus();
     }
   }
@@ -400,11 +462,7 @@ async function dotDocument(action, expected) {
     )
       return { state: "busy" };
     const previews = () =>
-      [
-        ...composer.querySelectorAll(
-          'button[aria-label^="Remove"],[data-testid*="remove-file"],[data-testid*="remove-attachment"]',
-        ),
-      ].filter((b) => b.getClientRects().length);
+      [...composer.querySelectorAll(fileSelector)].filter((b) => b.getClientRects().length);
     if (previews().length) return { state: "busy" };
     const transfer = new DataTransfer();
     for (const f of expected.files) {
@@ -452,11 +510,7 @@ async function dotDocument(action, expected) {
   }
   if (action === "write" || action === "files") {
     const stillHere = () =>
-      sameRoom() &&
-      composer.isConnected &&
-      editor.isConnected &&
-      marker === replyMarker() &&
-      !composer.hasAttribute("data-activity-reply-topic");
+      sameRoom() && composer.isConnected && editor.isConnected && validReply();
     if (
       !stillHere() ||
       draft() ||
@@ -502,9 +556,40 @@ async function dotDocument(action, expected) {
     }
     return { state: "submitted" };
   }
-  const rows = Array.from(document.querySelectorAll(".message-row[data-message-id]"))
-    .filter((row) => !row.closest(".reply-chain-panel,.reply-chain-focus-panel"))
-    .slice(-150);
+  const allRows = () =>
+    Array.from(document.querySelectorAll(".message-row[data-message-id]")).filter(
+      (row) => !row.closest(".reply-chain-panel,.reply-chain-focus-panel"),
+    );
+  let rows = allRows();
+  // Older pages are read on a dedicated, disposable view. Keep the live
+  // composer at the newest message and never advance past a missing anchor.
+  if (action === "older") {
+    if (!sameRoom() || !expected.before) return null;
+    const before = () => rows.findIndex((r) => r.dataset.messageId === expected.before);
+    for (let i = 0; i < 20 && before() <= 0; i++) {
+      const anchor = rows[0];
+      if (!anchor) break;
+      if (i === 0 || i === 10) {
+        let scroller = anchor.parentElement;
+        while (
+          scroller &&
+          !(
+            scroller.scrollHeight > scroller.clientHeight &&
+            /auto|scroll/.test(getComputedStyle(scroller).overflowY)
+          )
+        )
+          scroller = scroller.parentElement;
+        (scroller || document.scrollingElement)?.scrollTo({ top: 0, behavior: "instant" });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (!sameRoom()) return null;
+      rows = allRows();
+    }
+    const index = before();
+    if (index < 0) return { state: "gap", messages: [] };
+    rows = rows.slice(Math.max(0, index - 100), index);
+  } else if (action === "read") rows = rows.slice(-150);
+
   function attachmentsFor(row) {
     const selector =
       "[data-dot-file-card],[data-dot-file-chip],.attachment-card,.attachment-image-card,.attachment-video,[data-message-image],[data-attachment-id],[data-role=attachment],.attachment-list img,.message-bubble img";
@@ -527,8 +612,43 @@ async function dotDocument(action, expected) {
       )
         .trim()
         .slice(0, 255);
-      return { name, image };
+      return { name, image, node };
     });
+  }
+  if (action === "download" || action === "review") {
+    if (!sameRoom()) return false;
+    const row = findRow(expected.id);
+    if (!row) return false;
+    const card = action === "download" ? attachmentsFor(row)[expected.index] : null;
+    const node = action === "download" ? card?.node : row;
+    if (!node || (card && (card.name !== expected.name || !Number.isSafeInteger(expected.index))))
+      return false;
+    node.scrollIntoView({ block: "center" });
+    node.style.outline = "2px solid #40b6bb";
+    setTimeout(() => {
+      node.style.outline = "";
+    }, 4000);
+    if (action === "review") return true;
+    const selector =
+      'a[download],button[data-action="download"],button[aria-label="Download" i],button[aria-label^="Download file" i]';
+    const control = node.matches(selector) ? node : node.querySelector(selector);
+    if (!control || control.disabled || control.closest(".message-text,.reply-reference"))
+      return false;
+    if (control.matches("a")) {
+      const url = URL.parse(control.href);
+      if (
+        !url ||
+        url.username ||
+        url.password ||
+        !(
+          url.origin === location.origin ||
+          (url.protocol === "https:" && url.hostname.endsWith(".oaiusercontent.com"))
+        )
+      )
+        return false;
+    }
+    control.click();
+    return true;
   }
   if (action === "preview") {
     if (room !== expected.room) return null;
@@ -617,6 +737,21 @@ async function dotDocument(action, expected) {
         )
       )
         return;
+      if (target && !literal && node.matches(".katex-display,.katex,math,[data-math]")) {
+        const formula = (
+          node.querySelector('annotation[encoding="application/x-tex"]')?.textContent ||
+          node.dataset.math ||
+          ""
+        ).trim();
+        if (formula && formula.length <= 4096) {
+          append(formula, true);
+          target.push({
+            tag: node.matches('.katex-display,[display="block"]') ? "math-block" : "math",
+            children: [formula],
+          });
+          return;
+        }
+      }
       let tag = node.localName;
       if (tag === "br") {
         breaks = Math.min(2, breaks + 1);
@@ -657,13 +792,15 @@ async function dotDocument(action, expected) {
               ? 1
               : 0;
       breaks = Math.max(breaks, gap);
-      if ((tag === "td" || tag === "th") && node.previousElementSibling) append("\t", true, target);
+      if ((tag === "td" || tag === "th") && node.previousElementSibling) append("\t", true);
       const structured =
         target &&
         node !== root &&
         (href ||
           tag === "password-settings" ||
-          /^(strong|em|s|del|code|pre|p|div|blockquote|h[1-6]|ol|ul|li|sub|sup)$/.test(tag));
+          /^(strong|em|s|del|code|pre|p|div|blockquote|h[1-6]|ol|ul|li|sub|sup|table|thead|tbody|tfoot|th|td|tr|caption)$/.test(
+            tag,
+          ));
       const children = structured ? [] : target;
       let number = tag === "ol" ? node.start : 1;
       for (const child of node.childNodes) {
@@ -738,6 +875,30 @@ async function dotDocument(action, expected) {
         ) ??
         body.querySelector(".message-bubble");
       const message = messageText(content, self);
+      // Only site-rendered, enabled interactive controls outside authored text.
+      // Opening the card never presses a decision button.
+      const review =
+        !self &&
+        [
+          ...body.querySelectorAll(
+            'button:not([disabled]),[role="button"]:not([aria-disabled=true])',
+          ),
+        ]
+          .filter(
+            (el) =>
+              el.getClientRects().length &&
+              !el.closest(
+                ".message-text,.message-inline-actions,.message-reactions,.reply-reference,[hidden],[aria-hidden=true]",
+              ),
+          )
+          .map((el) => (el.getAttribute("aria-label") || el.innerText || "").trim())
+          .find(
+            (label) =>
+              /^(approve|allow|confirm|review|authorize|sign in|reconnect|connect|fill with 1password|open task|view task|continue|select|choose|view details)($| )/i.test(
+                label,
+              ) && label.length <= 100,
+          );
+      if (review && !message.text) message.text = review;
       const delivery =
         self && el.querySelector('.message-delivery-indicator,[data-action="retry-message"]')
           ? "issue"
@@ -784,6 +945,7 @@ async function dotDocument(action, expected) {
               text: calls.map((c) => [c.label, c.summary].filter(Boolean).join("\n")).join("\n"),
             }
           : message),
+        ...(review && { review }),
         ...(reactions.length && { reactions }),
         ...(ownReaction && { ownReaction }),
         ...(replyTo && { replyTo }),
@@ -794,6 +956,7 @@ async function dotDocument(action, expected) {
       };
     })
     .filter((m) => m.text || m.attachment || m.delivery);
+  if (action === "older") return { state: "page", messages };
   const { name, icon } = await identity();
   return {
     state: "ready",
@@ -802,6 +965,7 @@ async function dotDocument(action, expected) {
     name,
     icon,
     activity: currentActivity(),
+    callActive: !!callButton(endPattern),
     hasDraft: !!(draft() || stagedFiles() || replyMarker()),
     controls: true,
     uploads: true,

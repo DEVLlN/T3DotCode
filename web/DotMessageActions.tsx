@@ -17,6 +17,7 @@ export function DotMessageActions({
   onReact: (emoji: string) => void;
 }) {
   const gt = useGT();
+  const [custom, setCustom] = useState("");
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -34,7 +35,7 @@ export function DotMessageActions({
             <SmilePlus />
           </PopoverTrigger>
           <PopoverPopup side="top" padding="none" aria-label={gt`Quick reactions`}>
-            <div className="flex max-w-full flex-wrap justify-center gap-0.5 p-1">
+            <div className="flex max-w-72 flex-wrap justify-center gap-0.5 p-1">
               {["❤️", "👍", "👎", "‼️", "😂", "✅", "👀", "🔥"].map((emoji) => {
                 const selected = message.ownReaction === emoji;
                 return (
@@ -55,6 +56,34 @@ export function DotMessageActions({
                 );
               })}
             </div>
+            <form
+              className="flex items-center gap-2 p-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  !disabled &&
+                  /^\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*$/u.test(
+                    custom,
+                  )
+                ) {
+                  setOpen(false);
+                  onReact(custom);
+                  setCustom("");
+                }
+              }}
+            >
+              <input
+                className="min-w-0 flex-1 rounded border px-2 py-1 text-sm"
+                aria-label="Other emoji"
+                placeholder="Paste an emoji"
+                maxLength={32}
+                value={custom}
+                onChange={(e) => setCustom(e.target.value.trim())}
+              />
+              <Button type="submit" size="sm" variant="outline" disabled={disabled || !custom}>
+                React
+              </Button>
+            </form>
           </PopoverPopup>
         </Popover>
       )}

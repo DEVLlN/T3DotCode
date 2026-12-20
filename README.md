@@ -46,9 +46,19 @@ Use **Manage access** to review or revoke a connection on the selected machine. 
 
 ## What works and what to expect
 
-The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to five files totaling 10 MB. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
+The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to ten files totaling 25 MB, subject to ChatGPT limits. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
 
-This is a **preview**. It reads ChatGPT's rendered Dot page, so site changes, localization, account features and browser restrictions can affect behavior. English control labels work best. Only messages loaded by ChatGPT are available, up to the latest 150 rows.
+This is a **preview**. It reads ChatGPT's rendered Dot page, so site changes, localization, account features and browser restrictions can affect behavior. English control labels work best. The conversation starts with the latest 150 visible rows. Search and Files can fetch earlier pages of up to 100 rows while ChatGPT keeps the anchor message available.
+
+Open **Dot options** for the following controls.
+
+- **Activity** shows task titles and requests that need review. Select a task to find it on ChatGPT’s timeline. **Scheduled** lists visible schedules and opens the official controls for editing, pausing, resuming and deleting them.
+- **Search** and **Files** cover loaded messages and attachments. Downloads depend on the original file still being available and the host’s download policy.
+- **Dot settings** opens ChatGPT’s own controls for appearance, behavior, memory, plugins, contact details, passwords, computers and pausing Dot. Pair a local computer in the official ChatGPT desktop app. If a shortcut cannot find its destination, use the profile in the window that opens. The add-on never approves a request or changes account settings automatically.
+- **Background alerts** are optional. While T3 runs, the add-on checks for new messages every 30 seconds with the panel closed. The sidebar counts new replies, and desktop alerts omit conversation content.
+- **Show call controls** opens the active call in ChatGPT. The composer also supports additional emoji from ChatGPT’s reaction picker. Responses can display tables and math.
+
+A text draft without attachments can survive a window reload in session storage when the same conversation and reply target are still identifiable. If a reply cannot be prepared, the draft stays editable. **Use quoted text** converts it to a plain quote for review. Sending still requires your action.
 
 ### Compatibility and testing
 

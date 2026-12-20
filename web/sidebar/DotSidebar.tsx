@@ -1,3 +1,4 @@
+import { useDotUnread } from "../dotInbox";
 import { useGT } from "gt-react";
 import { DotIcon, useDotIdentity } from "../DotIdentity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -5,6 +6,7 @@ import { useSidebarMobile } from "../ui/sidebar";
 
 export function DotSidebar() {
   const gt = useGT();
+  const unread = useDotUnread();
   const { name } = useDotIdentity();
   const navigate = useNavigate();
   const active = useLocation({ select: (l) => l.pathname === "/dot" });
@@ -22,6 +24,14 @@ export function DotSidebar() {
       >
         <DotIcon className="size-5 shrink-0" />
         <span className="truncate">{name || gt`ChatGPT Dot`}</span>
+        {unread > 0 && (
+          <span
+            className="ml-auto rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+            aria-label={gt`${unread} unread Dot messages`}
+          >
+            {unread}
+          </span>
+        )}
       </button>
     </div>
   );

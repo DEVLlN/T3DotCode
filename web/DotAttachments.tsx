@@ -16,6 +16,27 @@ export function DotAttachmentCard({
   index: number;
 }) {
   const gt = useGT();
+  const [feedback, setFeedback] = useState("");
+  async function download() {
+    if (file.local) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file.local);
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      return;
+    }
+    const result = await window.dotChat
+      ?.tools?.(room, "download", { id, index, name: file.name })
+      .catch(() => null);
+    setFeedback(
+      result?.state === "requested"
+        ? "Download requested"
+        : result
+          ? "Choose Download in ChatGPT"
+          : "Download unavailable.",
+    );
+  }
   const card = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState("");
   const local = file.local;
@@ -88,6 +109,17 @@ export function DotAttachmentCard({
       <div className="flex min-w-0 items-center gap-2 px-2.5 py-2 text-xs">
         <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 select-text break-all">{label}</span>
+        {(file.local || window.dotChat?.tools) && (
+          <button
+            type="button"
+            className="ml-auto text-xs text-primary hover:underline"
+            aria-label={gt`Download ${label}`}
+            onClick={() => void download()}
+          >
+            Download
+          </button>
+        )}
+        {feedback && <span role="status">{feedback}</span>}
       </div>
     </div>
   );

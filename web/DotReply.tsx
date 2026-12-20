@@ -1,7 +1,8 @@
 import { useGT } from "gt-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { lazy, Suspense, Fragment, useState, type ReactNode } from "react";
 import type { DotPart } from "./dotDelivery";
 
+const DotMath = lazy(() => import("./DotMath"));
 type OpenPasswords = ((action: "settings" | "connect") => Promise<boolean>) | undefined;
 
 function PasswordLink({
@@ -62,6 +63,36 @@ function renderPart(part: DotPart, index: number, openPasswords: OpenPasswords):
   // can reach T3, even if a connector sends unexpected markup.
   const tag = part.tag;
   switch (tag) {
+    case "math":
+    case "math-block": {
+      const formula = part.children[0];
+      if (typeof formula !== "string" || formula.length > 4096)
+        return <Fragment key={index}>{children}</Fragment>;
+      return (
+        <Suspense key={index} fallback={formula}>
+          <DotMath formula={formula} block={tag === "math-block"} />
+        </Suspense>
+      );
+    }
+    case "table":
+      return (
+        <div key={index} className="max-w-full overflow-x-auto">
+          <table className="w-full text-left [&_td]:border [&_th]:border [&_td]:p-2 [&_th]:p-2">
+            {children}
+          </table>
+        </div>
+      );
+    case "thead":
+    case "tbody":
+    case "tr":
+    case "th":
+    case "td":
+    case "tfoot":
+    case "caption": {
+      const Tag = tag;
+      return <Tag key={index}>{children}</Tag>;
+    }
+
     case "password-settings":
       return (
         <PasswordLink key={index} action="settings" open={openPasswords}>

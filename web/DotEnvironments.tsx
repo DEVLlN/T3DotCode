@@ -150,6 +150,10 @@ export default function DotEnvironments({
         <WizardPanel className="space-y-5">
           {candidates.length ? (
             <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                {candidates.filter((c) => c.connection.phase === "connected").length} of{" "}
+                {candidates.length} environments connected
+              </p>
               <Select
                 value={id ?? null}
                 onValueChange={(value) => {
@@ -167,6 +171,7 @@ export default function DotEnvironments({
                     <SelectItem key={c.environmentId} value={c.environmentId}>
                       <span className="truncate">
                         {settingsScopeEnvironmentLabel(c, candidates)}
+                        <span aria-hidden="true"> · {c.connection.phase}</span>
                       </span>
                     </SelectItem>
                   ))}

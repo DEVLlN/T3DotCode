@@ -1,6 +1,7 @@
 // T3 owns the session, sandbox, preload and permissions. Vendored page helpers
 // are raw scripts so bundler transformations cannot inject host references.
 import { readPrimaryEnvironmentId } from "../state/environments";
+import workspace from "./dotControls.js?raw";
 import page from "./dotPage.js?raw";
 import openComputer from "./dotOpenComputer.js?raw";
 import surface from "./dotComputerSurface.js?raw";
@@ -118,6 +119,12 @@ export function createDotBridge(preview, environmentId) {
     sending = false,
     generation = 0,
     idle;
+  let inspector, archive;
+  function clearExtras() {
+    inspector?.panel.remove();
+    archive?.panel.remove();
+    inspector = archive = undefined;
+  }
   function closeViewer() {
     viewer?.panel.remove();
     viewer = undefined;
@@ -125,6 +132,7 @@ export function createDotBridge(preview, environmentId) {
   function dispose() {
     clearTimeout(idle);
     generation++;
+    clearExtras();
     closeViewer();
     primary?.panel.remove();
     primary = starting = undefined;
@@ -134,6 +142,7 @@ export function createDotBridge(preview, environmentId) {
       dispose();
       return;
     }
+    clearExtras();
     primary?.show(false);
     closeViewer();
     clearTimeout(idle);
@@ -199,6 +208,7 @@ export function createDotBridge(preview, environmentId) {
       if (d.last) {
         d.key = crypto.randomUUID() + "|";
         d.last = undefined;
+        clearExtras();
         closeViewer();
       }
       if (!d.followed && /^https:\/\/chatgpt\.com\/(?:[?#]|$)/.test(d.url)) {
@@ -221,6 +231,7 @@ export function createDotBridge(preview, environmentId) {
         if (d.last) {
           d.key = crypto.randomUUID() + "|";
           d.last = undefined;
+          clearExtras();
           closeViewer();
         }
         return result;
@@ -228,9 +239,21 @@ export function createDotBridge(preview, environmentId) {
       return pending;
     }
     if (origin + result.room !== d.url) return pending;
-    if (d.path !== result.room) closeViewer();
+    if (d.path !== result.room) {
+      closeViewer();
+      clearExtras();
+    }
     d.path = result.room;
     d.started = Date.now();
+    if (d.calling && result.callActive) d.sawCall = true;
+    if (d.calling && d.sawCall && !result.callActive) {
+      d.sawCall = false;
+      d.calling = false;
+      if (d.review) {
+        d.review = false;
+        d.show(false);
+      }
+    }
     if (d.visible && !d.review) d.show(false);
     if (!d.last) localStorage.setItem(sessionFlag, "yes");
     d.last = { ...result, room: d.key + d.path, calling: !!d.calling, reviewingDraft: !!d.review };
@@ -274,7 +297,107 @@ export function createDotBridge(preview, environmentId) {
     if (viewer === v) closeViewer();
     return unavailable;
   }
+  async function tools(room, action, args = {}) {
+    const d = current(room);
+    if (!d) return null;
+    if (action === "release") {
+      if (inspector && !inspector.visible) {
+        inspector.panel.remove();
+        inspector = undefined;
+      }
+      if (archive && !archive.visible) {
+        archive.panel.remove();
+        archive = undefined;
+      }
+      return { state: "released" };
+    }
+    if (sending || d.visible) return null;
+    if (action === "callPanel" && d.calling) {
+      d.review = true;
+      d.show(true);
+      return { state: "opened" };
+    }
+    if (d.calling) return null;
+    const routes = {
+      plugins: "/plugins",
+      passwords: "/settings/passwords",
+    };
+    const valid = () => current(room) === d;
+    if (action === "done") {
+      clearExtras();
+      return true;
+    }
+    if (action === "review" || action === "download") {
+      const source = d.last.messages.some((m) => m.id === args.id) ? d : archive;
+      if (!source) return null;
+      const ok = await execute(source, page, action, { ...args, room: d.path });
+      if (!valid()) return null;
+      if (action === "download" && ok === true) return { state: "requested" };
+      if (source === d) d.review = true;
+      source.show(true);
+      return { state: ok === true ? "opened" : "locate" };
+    }
+    const history = action === "older";
+    if (
+      !history &&
+      ![
+        "tasks",
+        "timeline",
+        "activity",
+        "pause",
+        "customize",
+        "behavior",
+        "contact",
+        "computers",
+        "memory",
+        "scheduled",
+        "schedules",
+        "schedule",
+        ...Object.keys(routes),
+      ].includes(action)
+    )
+      return null;
+    const route = Object.hasOwn(routes, action) ? routes[action] : d.path;
+    let v = history ? archive : inspector;
+    if (v?.visible) return null;
+    if (!v || (!history && action !== "timeline")) {
+      v?.panel.remove();
+      v = createGuest(d.config, origin + route, history ? "Dot history" : "Dot controls", () => {
+        v.panel.remove();
+        if (inspector === v) inspector = undefined;
+        if (archive === v) archive = undefined;
+      });
+      if (history) archive = v;
+      else inspector = v;
+    }
+    const alive = () => valid() && v.panel.isConnected;
+    if (route !== d.path) {
+      v.show(true);
+      return { state: "opened" };
+    }
+    for (let i = 0; i < 80 && alive() && !v.error; i++) {
+      if (
+        v.ready &&
+        v.url === origin + d.path &&
+        (await execute(v, page, "check"))?.state === "ready"
+      ) {
+        const result = await execute(v, history ? page : workspace, action, {
+          ...args,
+          room: d.path,
+        });
+        if (!alive()) return null;
+        if (!history && action !== "tasks" && action !== "schedules") v.show(true);
+        return result || (v.visible ? { state: "profile" } : null);
+      }
+      await wait(150);
+    }
+    if (alive()) v.panel.remove();
+    if (v === archive) archive = undefined;
+    if (v === inspector) inspector = undefined;
+    return null;
+  }
   const api = {
+    tools,
     read,
     async view(action) {
       if (action === "hide") {
@@ -317,9 +440,9 @@ export function createDotBridge(preview, environmentId) {
         typeof text !== "string" ||
         text.length > 16000 ||
         (!text.trim() && !files.length) ||
-        files.length > 5 ||
+        files.length > 10 ||
         files.some((f) => !f.name || /[\\/\0]/.test(f.name) || !f.data) ||
-        files.reduce((sum, f) => sum + f.data.length, 0) > 14000000 ||
+        files.reduce((sum, f) => sum + f.data.length, 0) > 35000000 ||
         (replyId && !d.last.messages.some((m) => m.id === replyId && m.canReply))
       )
         return busy;
@@ -359,8 +482,11 @@ export function createDotBridge(preview, environmentId) {
     },
     async preview(room, id, index) {
       const d = current(room);
-      if (!d?.last.messages.some((m) => m.id === id && m.attachments?.[index]?.image)) return null;
-      const src = await execute(d, page, "preview", { room: d.path, id, index });
+      if (!d) return null;
+      const source = d.last.messages.some((m) => m.id === id && m.attachments?.[index]?.image)
+        ? d
+        : archive;
+      const src = await execute(source, page, "preview", { room: d.path, id, index });
       return current(room) === d &&
         typeof src === "string" &&
         src.startsWith("data:image/webp;base64,") &&

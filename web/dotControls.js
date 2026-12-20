@@ -24,7 +24,13 @@ async function dotWorkspace(action, expected) {
         '[data-testid="dot-profile-button"],button[data-role="dot-profile"],button[aria-label^="Open "][aria-label$="profile"]',
       ),
     ].find(
-      (el) => visible(el) && !el.matches('[data-testid*="account"],[data-testid*="user-profile"]'),
+      (el) =>
+        visible(el) &&
+        !el.closest('[data-testid*="account"],[data-testid*="user-profile"]') &&
+        (!expected.artworkOnly ||
+          el.matches('[data-testid="dot-profile-button"],button[data-role="dot-profile"]') ||
+          (!el.closest("aside,[role=dialog],[role=menu]") &&
+            /^Open .+?[’']s? profile$/i.test(el.ariaLabel))),
     );
   const surface = () =>
     [
@@ -271,6 +277,8 @@ async function dotWorkspace(action, expected) {
     panel = await find(surface, 30);
   }
   if (!panel || !valid()) return null;
+  // No activity, output thumbnails or action references are needed for artwork.
+  if (action === "dashboard" && expected.artworkOnly) return { state: "panel" };
   if (
     [
       "dashboard",

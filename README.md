@@ -41,7 +41,7 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 - If Google declines embedded sign-in, try email and your ChatGPT password if your account supports it. **Back** and **Return to Dot** let you recover without repeatedly opening new windows.
 - If you already use ChatGPT in T3’s default Browser profile, choose **Use T3 browser profile** in the sign-in panel to share that session. This is optional. It does not use your system browser.
 - If a verification screen stalls, use **Check sign-in** or **Reconnect**. Verification stays with the provider. Some accounts or network policies may prevent embedded sign-in.
-- The sidebar caches the Dot name and a small PNG locally. Unavailable artwork falls back to a generic icon. The add-on reads the loaded Dot conversation and interacts with its composer inside T3. Messages and attachments go to ChatGPT when submitted. There is no T3DotCode cloud service. T3 and ChatGPT retain their own local data and privacy settings.
+- The sidebar, chat header and profile share your Dot’s name and a 96 × 96 PNG cached locally. The add-on looks for images, SVGs, emoji, canvas frames and CSS artwork in the Dot header. If no artwork appears, it checks the Dot profile once in a temporary view. Opening the profile checks again. Protected or unsupported artwork can leave a neutral face in place. The add-on reads the loaded Dot conversation and interacts with its composer inside T3. Messages and attachments go to ChatGPT when submitted. There is no T3DotCode cloud service. T3 and ChatGPT retain their own local data and privacy settings.
 
 ## Let Dot manage a T3 environment
 

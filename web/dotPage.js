@@ -164,6 +164,11 @@ async function dotDocument(action, expected) {
     end.click();
     return { state: "ended" };
   }
+  // An open profile dialog can make the underlying composer inert.
+  if (action === "profile") {
+    if (expected?.room && expected.room !== room) return { state: "busy" };
+    return { state: "ready", ...(await identity()) };
+  }
   // A reply can replace the entire composer, including its editor.
   const composerNode = () =>
     [...document.querySelectorAll('[data-role="composer"]')].find(
@@ -193,20 +198,38 @@ async function dotDocument(action, expected) {
   async function identity() {
     // Restrict artwork to the selected Dot. Never capture the surrounding page,
     // the account menu, a message attachment or arbitrary image URLs.
-    const visible = (el) =>
+    const excluded =
+      '[hidden],[inert],.message-row,[data-message-id],[data-role="composer"],[data-testid*="account"],[data-testid*="user-profile"],[data-testid*="user-avatar"],[data-testid*="attachment"],[data-output-id]';
+    const eligible = (el) =>
       el.getClientRects().length &&
-      !el.closest('[hidden],[inert],[aria-hidden="true"],.message-row,[data-message-id]');
+      !el.closest(excluded) &&
+      getComputedStyle(el).visibility === "visible";
+    const visible = (el) => eligible(el) && !el.closest('[aria-hidden="true"]');
     const first = (selector) => [...document.querySelectorAll(selector)].find(visible);
     const profile =
       first('[data-testid="dot-profile-button"],[data-role="dot-profile"]') ||
-      first('button[aria-label^="Open "][aria-label$="profile"]');
-    const link = first('a[aria-current="page"][href^="/dots/"],a[href="/dots/home"]');
+      [...document.querySelectorAll('button[aria-label^="Open "][aria-label$="profile"]')].find(
+        (el) =>
+          visible(el) && !el.closest("nav,aside") && /^Open .+?[’']s? profile$/i.test(el.ariaLabel),
+      );
+    const link = [
+      ...document.querySelectorAll('a[href^="/dots/"],a[href^="https://chatgpt.com/dots/"]'),
+    ].find(
+      (el) =>
+        visible(el) &&
+        el.origin === location.origin &&
+        el.pathname === location.pathname &&
+        (el.getAttribute("aria-current") === "page" || el.pathname === "/dots/home"),
+    );
     const label = profile?.getAttribute("aria-label") || "";
+    // The inspector already verified the room before opening its modal.
+    // A modal may have made the name button underneath it inert.
     const name = [
       label.match(/^Open (.+?)(?:[’']s|[’']) profile$/i)?.[1],
       profile?.querySelector('[data-testid="dot-name"],[data-role="dot-name"]')?.textContent,
       profile?.innerText?.split("\n")[0],
       link?.innerText?.split("\n")[0],
+      action === "profile" && expected?.room === room ? expected.name : undefined,
       document.title?.replace(/^(?:ChatGPT|Dots?)\s+[-–—|]\s+|\s+[-–—|]\s+ChatGPT$/i, ""),
     ]
       .map((v) => v?.trim())
@@ -217,7 +240,124 @@ async function dotDocument(action, expected) {
           !/^(?:ChatGPT|Dots?|Open profile|Profile|New chat|Log in|Sign in)$/i.test(v),
       );
     if (!name) return {};
-    const avatar = first('[data-testid="dot-avatar"],[data-role="dot-avatar"]');
+    if (expected?.cachedName === name && expected.room === room) return { name };
+    // The character can be a decorated group of layers.
+    const avatarSelector =
+      '[data-testid="dot-avatar"],[data-role="dot-avatar"],[data-dot-avatar],[data-testid="dot-character"],[data-role="dot-character"]';
+    const findArt = (root) => root && [...root.querySelectorAll(avatarSelector)].find(eligible);
+    const panel =
+      action === "profile" &&
+      [
+        ...document.querySelectorAll(
+          '[data-testid="dot-profile"],[data-testid="dot-activity"],[data-app-shell-focus-area="right-panel"],[role="dialog"],[role="menu"],[data-radix-popper-content-wrapper],aside',
+        ),
+      ]
+        .reverse()
+        .find(
+          (el) =>
+            visible(el) &&
+            (el.matches('[data-testid="dot-profile"]') ||
+              /activity|customize|scheduled|devices|outputs/i.test(el.innerText)),
+        );
+    const edit =
+      panel &&
+      [
+        ...panel.querySelectorAll(
+          'button[aria-label],button[title],[data-testid="dot-profile-edit"]',
+        ),
+      ].find(
+        (el) =>
+          eligible(el) &&
+          (el.matches('[data-testid="dot-profile-edit"]') ||
+            /^(?:customize|edit) (?:dot|dot profile|appearance|avatar)$/i.test(
+              el.ariaLabel || el.title,
+            )),
+      );
+    const avatar =
+      findArt(edit) ||
+      findArt(panel) ||
+      findArt(profile) ||
+      findArt(link) ||
+      [...document.querySelectorAll(avatarSelector)].find(
+        (el) =>
+          eligible(el) &&
+          !el.closest("nav,aside,a[href],button,[role=listitem],[role=dialog],[role=menu]"),
+      );
+    const candidates = new Set();
+    const media = "canvas,img,video,svg";
+    function add(root) {
+      if (!root || !eligible(root)) return;
+      if (root.matches(media) || root === avatar || root.matches("[aria-hidden=true]"))
+        candidates.add(root);
+      if (root === profile || root === edit) {
+        const decoration = [...root.children].find(
+          (el) =>
+            el.matches("div,span") &&
+            !el.textContent.trim() &&
+            !el.querySelector(media) &&
+            el.getBoundingClientRect().width >= 24 &&
+            eligible(el),
+        );
+        if (decoration) candidates.add(decoration);
+      }
+      for (const el of root.querySelectorAll(media)) {
+        if (!eligible(el)) continue;
+        if (
+          el.matches("svg") &&
+          !el.matches("[data-dot-avatar]") &&
+          !avatar?.contains(el) &&
+          (el.getBoundingClientRect().width < 24 ||
+            (el.closest("a[href]") && !el.matches('[role="img"]')) ||
+            root === edit)
+        )
+          continue;
+        candidates.add(el);
+      }
+    }
+    add(avatar);
+    add(edit);
+    add(profile);
+    // Some headers position the animated face immediately above the name
+    // button as a non-interactive sibling. Do not scan the whole header.
+    for (const anchor of [profile, edit]) {
+      if (!anchor) continue;
+      for (const sibling of [anchor.previousElementSibling, anchor.nextElementSibling]) {
+        if (
+          !sibling ||
+          !eligible(sibling) ||
+          sibling.matches("a,button,[role=button],img,svg") ||
+          sibling.querySelector("button,a,input,[role=button],img,svg") ||
+          sibling.textContent.trim()
+        )
+          continue;
+        const box = sibling.getBoundingClientRect(),
+          button = anchor.getBoundingClientRect();
+        if (
+          box.width >= 24 &&
+          box.width <= 200 &&
+          box.height >= 16 &&
+          box.height <= 200 &&
+          Math.abs(box.left + box.width / 2 - button.left - button.width / 2) < 24 &&
+          box.bottom >= button.top - 32 &&
+          box.top <= button.bottom &&
+          (sibling.matches("canvas,video") ||
+            sibling.querySelector("canvas,video") ||
+            sibling.matches("[aria-hidden=true]"))
+        )
+          add(sibling);
+      }
+    }
+    add(link);
+    if (!candidates.size) return { name };
+    const size = 96;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return { name };
+    const png = () =>
+      ctx.getImageData(0, 0, size, size).data.some((v, i) => i % 4 === 3 && v > 64)
+        ? canvas.toDataURL("image/png")
+        : undefined;
     const emoji = avatar?.textContent?.trim();
     if (
       emoji &&
@@ -226,52 +366,181 @@ async function dotDocument(action, expected) {
         emoji,
       )
     ) {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 96;
-      const context = canvas.getContext("2d");
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.font = '72px "Apple Color Emoji","Segoe UI Emoji",sans-serif';
-      context.fillText(emoji, 48, 48, 92);
-      return { name, icon: canvas.toDataURL("image/png") };
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '72px "Apple Color Emoji","Segoe UI Emoji",sans-serif';
+      ctx.fillText(emoji, 48, 48, 92);
+      return { name, icon: png() };
     }
-    for (const root of [avatar, profile, link]) {
-      if (!root) continue;
-      const media = 'canvas,img,video,svg[data-dot-avatar],svg[role="img"]';
-      const candidates = root.matches(media) ? [root] : [...root.querySelectorAll(media)];
-      if (root === avatar && !candidates.length) candidates.push(...root.querySelectorAll("svg"));
-      for (let image of candidates) {
-        if (image.closest(".message-row,[data-message-id]") || !image.getClientRects().length)
-          continue;
-        try {
-          if (image.tagName.toLowerCase() === "svg") {
-            const svg = image.cloneNode(true);
-            svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-            svg.setAttribute("color", getComputedStyle(image).color);
-            const raw = new XMLSerializer().serializeToString(svg);
-            if (raw.length > 60000 || /<(?:script|foreignObject|image)\b/i.test(raw)) continue;
-            image = new Image();
-            image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(raw);
-            await image.decode();
-          }
-          const w = image.naturalWidth || image.videoWidth || image.width;
-          const h = image.naturalHeight || image.videoHeight || image.height;
-          if (!(w > 0 && h > 0)) continue;
-          const canvas = document.createElement("canvas");
-          canvas.width = canvas.height = 96;
-          const ctx = canvas.getContext("2d", { willReadFrequently: true });
-          const scale = 96 / Math.max(w, h);
-          ctx.drawImage(image, (96 - w * scale) / 2, (96 - h * scale) / 2, w * scale, h * scale);
-          if (ctx.getImageData(0, 0, 96, 96).data.some((v, i) => i % 4 === 3 && v > 64))
-            return { name, icon: canvas.toDataURL("image/png") };
-        } catch {
-          /* A cross-origin or unloaded image is never read by other means. */
+    async function decode(svg) {
+      const raw = new XMLSerializer().serializeToString(svg);
+      if (raw.length > 100000) return;
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(raw);
+      await image.decode();
+      return image;
+    }
+    // Rebuild only painted geometry from small, text-free HTML characters.
+    // No original markup, handlers, page text or remote resources are copied.
+    async function shapes(root) {
+      if (
+        root.textContent.trim() ||
+        root.querySelector("img,svg,video,canvas,button,a,input,iframe") ||
+        root.querySelectorAll("*").length > 48
+      )
+        return;
+      const box = root.getBoundingClientRect();
+      if (!box.width || !box.height || box.width > 300 || box.height > 300) return;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 " + box.width + " " + box.height);
+      svg.setAttribute("width", box.width);
+      svg.setAttribute("height", box.height);
+      const layer = document.createElementNS(svg.namespaceURI, "foreignObject");
+      layer.setAttribute("width", "100%");
+      layer.setAttribute("height", "100%");
+      svg.append(layer);
+      function paint(shape, style) {
+        for (const key of [
+          "backgroundColor",
+          "backgroundImage",
+          "backgroundSize",
+          "backgroundPosition",
+          "backgroundRepeat",
+          "border",
+          "borderRadius",
+          "boxShadow",
+          "opacity",
+          "clipPath",
+          "zIndex",
+        ]) {
+          const value = style[key];
+          if (
+            !/url\(|image-set\(|paint\(/i.test(value) ||
+            /^url\("data:image\/(?:png|webp|jpeg);base64,[a-z0-9+/]+=*"\)$/i.test(value)
+          )
+            shape.style[key] = value;
         }
+      }
+      for (const el of [root, ...root.querySelectorAll("*")]) {
+        if (!eligible(el)) continue;
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        const shape = document.createElement("div");
+        Object.assign(shape.style, {
+          position: "absolute",
+          boxSizing: "border-box",
+          left: rect.left - box.left + "px",
+          top: rect.top - box.top + "px",
+          width: rect.width + "px",
+          height: rect.height + "px",
+        });
+        paint(shape, style);
+        // Eyes and accents are frequently painted as empty pseudo-elements.
+        for (const pseudo of ["::before", "::after"]) {
+          const part = getComputedStyle(el, pseudo);
+          if (part.content !== '""' || part.position !== "absolute" || part.display === "none")
+            continue;
+          const child = document.createElement("div");
+          for (const key of [
+            "position",
+            "boxSizing",
+            "left",
+            "top",
+            "width",
+            "height",
+            "transform",
+            "transformOrigin",
+          ])
+            child.style[key] = part[key];
+          paint(child, part);
+          shape.append(child);
+        }
+        layer.append(shape);
+      }
+      return decode(svg);
+    }
+    let waitedForFrame = false;
+    for (const el of candidates) {
+      try {
+        let image = el;
+        if (el.matches("svg")) {
+          if (
+            el.querySelector(
+              "script,foreignObject,image,style,text,animate,animateTransform,set",
+            ) ||
+            el.querySelectorAll("*").length > 256
+          )
+            continue;
+          const svg = el.cloneNode(true);
+          const originals = [el, ...el.querySelectorAll("*")];
+          for (const [i, node] of [svg, ...svg.querySelectorAll("*")].entries()) {
+            const style = getComputedStyle(originals[i]);
+            node.removeAttribute("style");
+            for (const attr of [...node.attributes])
+              if (
+                /^on/i.test(attr.name) ||
+                (attr.localName === "href" && !attr.value.startsWith("#"))
+              )
+                node.removeAttribute(attr.name);
+            for (const k of [
+              "fill",
+              "stroke",
+              "stroke-width",
+              "opacity",
+              "color",
+              "stop-color",
+              "stop-opacity",
+            ])
+              node.style.setProperty(k, style.getPropertyValue(k));
+          }
+          const box = el.getBoundingClientRect();
+          svg.setAttribute("width", box.width);
+          svg.setAttribute("height", box.height);
+          image = await decode(svg);
+        } else if (!el.matches(media)) image = await shapes(el);
+        if (!image) continue;
+        const w = image.naturalWidth || image.videoWidth || image.width;
+        const h = image.naturalHeight || image.videoHeight || image.height;
+        if (!(w > 0 && h > 0)) continue;
+        const scale = size / Math.max(w, h);
+        const draw = () => {
+          canvas.width = size;
+          ctx.drawImage(
+            image,
+            (size - w * scale) / 2,
+            (size - h * scale) / 2,
+            w * scale,
+            h * scale,
+          );
+          return png();
+        };
+        let icon = draw();
+        // WebGL's drawing buffer can be cleared immediately after compositing.
+        // Try in a paint frame, without blocking reads on a throttled guest.
+        if (!icon && !waitedForFrame && !document.hidden && el.matches("canvas"))
+          icon = await new Promise((resolve) => {
+            waitedForFrame = true;
+            const frame = requestAnimationFrame(() => {
+              clearTimeout(timer);
+              try {
+                resolve(draw());
+              } catch {
+                resolve();
+              }
+            });
+            const timer = setTimeout(() => {
+              cancelAnimationFrame(frame);
+              resolve();
+            }, 80);
+          });
+        if (icon) return { name, icon };
+      } catch {
+        // An unloaded or cross-origin image must not break the conversation.
+        canvas.width = size;
       }
     }
     return { name };
   }
-  if (action === "profile") return { state: "ready", ...(await identity()) };
   if (["call", "dictate", "attach"].includes(action)) {
     if (room !== expected.room) return { state: "busy" };
     const labels = {

@@ -25,14 +25,15 @@ const fixture = `<!doctype html><title>ChatGPT</title>
     ctx.fillStyle="purple";ctx.fillRect(0,0,32,32);
     document.querySelector("[data-testid=dot-profile-button]").onclick=()=>{
       const panel=document.createElement("div");panel.setAttribute("role","dialog");
-      panel.innerHTML='<h1>Activity</h1><button data-task-id="a">Draft • In progress</button><button>Customize</button><button data-tab="scheduled">Scheduled</button>';
+      panel.innerHTML='<h1>Activity</h1><button aria-label="Edit Dot profile"><div data-dot-avatar style="width:40px;height:40px;background:#ff0080"></div></button><button data-task-id="a">Draft • In progress</button><button>Customize</button><button data-tab="scheduled">Scheduled</button>';
       panel.querySelector('[data-tab=scheduled]').onclick=()=>{panel.innerHTML='<h2>Scheduled</h2><button data-schedule-id="s">Weekdays at noon</button>';};
-      panel.querySelectorAll("button")[1].onclick=()=>{
+      panel.querySelectorAll("button")[2].onclick=()=>{
         panel.innerHTML='<h2>Settings</h2><input aria-label="Name" value="Luna"><button role="switch" aria-checked="false">Reminders</button><h3>Outputs</h3><a download="demo.txt">demo.txt</a>';
         panel.querySelector("button").onclick=e=>e.target.setAttribute("aria-checked","true");
         panel.querySelector("a").href=URL.createObjectURL(new Blob(["output"],{type:"text/plain"}));
       };
       document.body.append(panel);
+      document.querySelector("[data-testid=dot-profile-button]").inert=true;
     };
     document.addEventListener("click",e=>{
       if(e.target.dataset.action!=="reply")return;
@@ -72,6 +73,9 @@ app
     });
     const win = new BrowserWindow({
       show: false,
+      opacity: 0,
+      focusable: false,
+      skipTaskbar: true,
       webPreferences: {
         webviewTag: true,
         sandbox: true,
@@ -119,6 +123,108 @@ app
     assert.equal((await until("ready")).messages[1].text, "hello");
     const guest = (code) =>
       js('document.querySelector("webview").executeJavaScript(' + JSON.stringify(code) + ")");
+    const setFace = (html) =>
+      guest(
+        'document.querySelector("[data-testid=dot-profile-button]").innerHTML=' +
+          JSON.stringify(html),
+      );
+    const identity = () => guest("(" + source("dotPage.js") + ")('profile')");
+    async function pixel(icon, x = 48, y = 48) {
+      assert.match(icon, /^data:image\/png;base64,/);
+      return js(`(async()=>{
+        const i=new Image(); i.src=${JSON.stringify(icon)};await i.decode();
+        const c=document.createElement('canvas');c.width=c.height=96;
+        const ctx=c.getContext('2d');ctx.drawImage(i,0,0);
+        return [...ctx.getImageData(${x},${y},1,1).data];
+      })()`);
+    }
+    assert.deepEqual(await pixel(ready.icon), [128, 0, 128, 255]);
+    await setFace(
+      '<div aria-hidden="true" data-role="dot-avatar" style="width:64px;height:40px;border-radius:20px;background:linear-gradient(red,red);position:relative"><div style="position:absolute;left:25px;top:12px;width:14px;height:16px;background:blue;border-radius:50%"></div></div>',
+    );
+    const layered = await identity();
+    assert.deepEqual(await pixel(layered.icon), [0, 0, 255, 255]);
+    assert.deepEqual(await pixel(layered.icon, 20), [255, 0, 0, 255]);
+    assert.equal((await pixel(layered.icon, 0, 0))[3], 0);
+    await guest(
+      `document.head.insertAdjacentHTML('beforeend','<style>.face::before {content:""; position:absolute;top:12px;left:12px;background:navy;width:8px;height:8px}</style>')`,
+    );
+    await setFace(
+      '<div class="face" data-dot-avatar style="width:32px;height:32px;position:relative;background:lime"></div>',
+    );
+    assert.deepEqual(await pixel((await identity()).icon), [0, 0, 128, 255]);
+    await setFace(
+      '<div data-dot-avatar style="--face: rgb(0, 160, 32)"><svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36"><circle style="fill:var(--face)" cx="18" cy="18" r="16"/></svg></div>',
+    );
+    assert.deepEqual(await pixel((await identity()).icon), [0, 160, 32, 255]);
+    await setFace('<img alt="Luna" width="32" height="32" src="' + ready.icon + '">');
+    await guest('document.querySelector("[data-testid=dot-profile-button] img").decode()');
+    assert.deepEqual(await pixel((await identity()).icon), [128, 0, 128, 255]);
+    await setFace('<span data-testid="dot-avatar">🌗</span>');
+    assert.match((await identity()).icon, /^data:image\/png;base64,/);
+    await setFace('Luna<svg width="12" height="12" role="img"><path d="M0 0L12 6L0 12Z"/></svg>');
+    await guest(`{
+      const p=document.querySelector("[data-testid=dot-profile-button]");
+      p.style="display:block;width:64px";
+      p.insertAdjacentHTML("beforebegin",'<canvas id="face" aria-hidden="true" style="display:block" width="64" height="44"></canvas>');
+
+    }`);
+    // The hidden guest may not paint until the host window becomes visible.
+    // A blank first frame must not be cached as the user's design.
+    const blank = await identity();
+    assert.deepEqual(blank, { state: "ready", name: "Luna" });
+    await guest(
+      `requestAnimationFrame(()=>{const ctx=document.querySelector("#face").getContext('2d');ctx.fillStyle="orange";ctx.fillRect(0,0,64,44)})`,
+    );
+    win.showInactive();
+    let frame;
+    for (let attempt = 0; attempt < 20 && !frame?.icon; attempt++) {
+      frame = await identity();
+      if (!frame.icon) await delay(50);
+    }
+    win.hide();
+    assert.deepEqual(await pixel(frame.icon), [255, 165, 0, 255]);
+    await guest(`document.querySelector("#face").remove();
+      document.body.insertAdjacentHTML("afterbegin",'<nav id="unrelated"><button data-testid="user-profile" aria-label="Open Alex’s profile"><span data-dot-avatar>🍏</span></button><a href="/dots/other"><span data-dot-avatar>🐼</span></a></nav>');
+      document.querySelector(".message-row").insertAdjacentHTML("beforeend",'<div id="fake-face" data-dot-avatar>😊</div>');true`);
+    assert.deepEqual(await identity(), { state: "ready", name: "Luna" });
+    await guest(
+      'document.querySelector("#unrelated").remove();document.querySelector("#fake-face").remove()',
+    );
+    // Change the name to invalidate the earlier header image. With no
+    // usable header, the next poll must recover the profile on its own.
+    await guest(
+      'document.querySelector("[data-testid=dot-profile-button]").ariaLabel="Open Mira’s profile"',
+    );
+    await until("ready");
+    await guest(
+      'document.querySelector("[data-testid=dot-profile-button]").ariaLabel="Open Luna’s profile"',
+    );
+    assert.equal((await until("ready")).icon, undefined);
+    win.showInactive();
+    let recovered;
+    for (let attempt = 0; attempt < 50 && !recovered?.icon; attempt++) {
+      recovered = await until("ready");
+      if (!recovered.icon) await delay(100);
+    }
+    assert.deepEqual(await pixel(recovered.icon), [255, 0, 128, 255]);
+    assert.equal(await js('document.querySelectorAll("webview").length'), 1);
+    win.hide();
+    await setFace('<canvas width="32" height="32"></canvas>');
+    await guest('document.querySelector("canvas").getContext("2d").fillRect(0,0,32,32)');
+    // The profile panel in the second guest can expose a richer design.
+    await js("testBridge.tools(" + room + ',"dashboard")');
+    assert.deepEqual(await pixel((await until("ready")).icon), [255, 0, 128, 255]);
+    await js("testBridge.tools(" + room + ',"release")');
+    await guest(
+      'document.querySelector("[data-testid=dot-profile-button]").ariaLabel="Open Nova’s profile"',
+    );
+    const renamed = await until("ready");
+    assert.equal(renamed.name, "Nova");
+    assert.deepEqual(await pixel(renamed.icon), [0, 0, 0, 255]);
+    await guest(
+      'document.querySelector("[data-testid=dot-profile-button]").ariaLabel="Open Luna’s profile"',
+    );
     assert.equal(
       (await js('testBridge.send("a reply",' + room + ',false,[],"1")')).state,
       "accepted",
@@ -231,12 +337,13 @@ app
     );
     await js('testBridge.view("retry")');
     const next = await until("ready");
+    assert.deepEqual(await pixel(next.icon), [128, 0, 128, 255]);
     assert.notEqual(next.room, ready.room);
     assert.equal((await js('testBridge.send("duplicate",' + room + ")")).state, "busy");
     await js('testBridge.view("close")');
     assert.equal(await js('document.querySelectorAll("webview").length'), 0);
     console.log(
-      "PASS: sign-in, auto-close, identity, formatting, send, session reuse, reply remount, target mismatch, task list, schedule list, older pages, panel navigation, single-use approvals, file bytes, tables, equations, stale room and teardown",
+      "PASS: sign-in, auto-close, CSS/SVG/emoji/canvas artwork, profile recovery, identity isolation, formatting, send, session reuse, reply remount, target mismatch, task list, schedule list, older pages, panel navigation, single-use approvals, file bytes, tables, equations, stale room and teardown",
     );
     win.destroy();
     app.quit();

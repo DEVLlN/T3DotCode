@@ -50,8 +50,19 @@ export function useDotIdentity() {
   return useSyncExternalStore(subscribe, () => profile);
 }
 export function DotIcon({ className }: { className: string }) {
-  const { icon } = useDotIdentity();
+  const { name, icon } = useDotIdentity();
   if (icon) return <img alt="" src={icon} className={className + " object-contain"} />;
+  // A neutral face for a known Dot while its artwork is unavailable.
+  // Never infer a user's design from their Dot's name.
+  if (name)
+    return (
+      <svg aria-hidden="true" className={className} viewBox="0 0 36 36">
+        <rect x="1" y="7" width="34" height="23" rx="11.5" fill="var(--color-slate-300)" />
+        <rect x="1.5" y="6" width="33" height="21" rx="10.5" fill="var(--color-zinc-50)" />
+        <ellipse cx="14" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
+        <ellipse cx="22" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
+      </svg>
+    );
   return (
     <span
       aria-hidden="true"

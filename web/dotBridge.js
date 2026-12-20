@@ -65,6 +65,8 @@ function createGuest(config, src, title, onClose) {
   if (config.preloadUrl) guest.setAttribute("preload", config.preloadUrl);
   guest.addEventListener("did-start-navigation", (e) => {
     if (e.isMainFrame && !e.isInPlace) {
+      instance.artwork = undefined;
+      instance.artworkCheck = undefined;
       instance.ready = false;
       instance.error = false;
       instance.started = Date.now();
@@ -208,6 +210,7 @@ export function createDotBridge(preview, environmentId) {
       if (d.last) {
         d.key = crypto.randomUUID() + "|";
         d.last = undefined;
+        d.artwork = undefined;
         clearExtras();
         closeViewer();
       }
@@ -223,7 +226,14 @@ export function createDotBridge(preview, environmentId) {
       }
       return { state: d.url.startsWith("https://accounts.google.com/") ? "google" : "login" };
     }
-    const result = await execute(d, page, "read");
+    // Animated artwork needn't be rasterized on every message poll.
+    const cached = d.artwork;
+    const result = await execute(
+      d,
+      page,
+      "read",
+      cached && cached.until > Date.now() ? { room: cached.room, cachedName: cached.name } : {},
+    );
     if (d !== primary) return loading;
     if (result?.state !== "ready") {
       if (d.calling && d.last) return { ...d.last, calling: true };
@@ -231,6 +241,7 @@ export function createDotBridge(preview, environmentId) {
         if (d.last) {
           d.key = crypto.randomUUID() + "|";
           d.last = undefined;
+          d.artwork = undefined;
           clearExtras();
           closeViewer();
         }
@@ -243,6 +254,18 @@ export function createDotBridge(preview, environmentId) {
       closeViewer();
       clearExtras();
     }
+    if (result.icon && result.name) {
+      d.artwork = {
+        room: result.room,
+        name: result.name,
+        icon: result.icon,
+        until: Date.now() + 30000,
+      };
+    } else if (d.artwork && d.artwork.room === result.room && d.artwork.name === result.name) {
+      result.icon = d.artwork.icon;
+    } else {
+      d.artwork = undefined;
+    }
     d.path = result.room;
     d.started = Date.now();
     if (d.calling && result.callActive) d.sawCall = true;
@@ -254,9 +277,27 @@ export function createDotBridge(preview, environmentId) {
         d.show(false);
       }
     }
+    const previous = d.last;
     if (d.visible && !d.review) d.show(false);
     if (!d.last) localStorage.setItem(sessionFlag, "yes");
     d.last = { ...result, room: d.key + d.path, calling: !!d.calling, reviewingDraft: !!d.review };
+    // Give the header two reads to paint. If it still has no artwork, try
+    // the isolated profile once per identity without holding up messages.
+    if (
+      result.name &&
+      !result.icon &&
+      !document.hidden &&
+      !inspector &&
+      !sending &&
+      !d.visible &&
+      !d.calling &&
+      previous?.room === d.last.room &&
+      previous.name === result.name &&
+      (d.artworkCheck?.room !== d.last.room || d.artworkCheck.name !== result.name)
+    ) {
+      d.artworkCheck = { room: d.last.room, name: result.name };
+      void tools(d.last.room, "dashboard", { artworkOnly: true }).catch(() => {});
+    }
     return d.last;
   }
   async function openPanel(d, target) {
@@ -399,31 +440,63 @@ export function createDotBridge(preview, environmentId) {
       if (history) archive = v;
       else inspector = v;
     }
-    const alive = () => valid() && v.panel.isConnected;
+    const artworkOnly = action === "dashboard" && args.artworkOnly;
+    const profileName = d.last?.name;
+    const alive = () =>
+      valid() && v.panel.isConnected && (!artworkOnly || d.last?.name === profileName);
     if (route !== d.path) {
       v.show(true);
       return { state: "opened" };
     }
-    for (let i = 0; i < 80 && alive() && !v.error; i++) {
-      if (
-        v.ready &&
-        v.url === origin + d.path &&
-        (reuse || (await execute(v, page, "check"))?.state === "ready")
-      ) {
-        const result = await execute(v, history ? page : workspace, action, {
-          ...args,
-          room: d.path,
-        });
-        if (!alive()) return null;
-        if (!history && !panel && action !== "tasks" && action !== "schedules") v.show(true);
-        return result || (v.visible ? { state: "profile" } : null);
+    try {
+      for (let i = 0; i < 80 && alive() && !v.error; i++) {
+        if (
+          v.ready &&
+          v.url === origin + d.path &&
+          (reuse || (await execute(v, page, "check"))?.state === "ready")
+        ) {
+          const result = await execute(v, history ? page : workspace, action, {
+            ...args,
+            room: d.path,
+          });
+          if (!alive()) return null;
+          if (action === "dashboard" && result?.state === "panel" && profileName === d.last?.name) {
+            // Read the open profile in the inspector, never the active composer.
+            const profile = await execute(v, page, "profile", {
+              room: d.path,
+              name: profileName,
+            }).catch(() => null);
+            if (!alive()) return null;
+            if (
+              profile?.icon &&
+              profile.name &&
+              profile.name === d.last?.name &&
+              (!artworkOnly || !d.artwork)
+            ) {
+              d.artwork = {
+                room: d.path,
+                name: profile.name,
+                icon: profile.icon,
+                until: Date.now() + 30000,
+              };
+            }
+          }
+          if (!history && !panel && action !== "tasks" && action !== "schedules") v.show(true);
+          return result || (v.visible ? { state: "profile" } : null);
+        }
+        await wait(150);
       }
-      await wait(150);
+      if (alive()) v.panel.remove();
+      if (v === archive) archive = undefined;
+      if (v === inspector) inspector = undefined;
+      return null;
+    } finally {
+      // An explicit user action may already have replaced the temporary view.
+      if (artworkOnly && inspector === v) {
+        v.panel.remove();
+        inspector = undefined;
+      }
     }
-    if (alive()) v.panel.remove();
-    if (v === archive) archive = undefined;
-    if (v === inspector) inspector = undefined;
-    return null;
   }
   const api = {
     tools,

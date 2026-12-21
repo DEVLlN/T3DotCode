@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { taskCommand } from "./windows-task.mjs";
 import { kit } from "./overlay.mjs";
 import { checkedDirectory, installKey } from "./updates.mjs";
 
@@ -30,8 +31,6 @@ export function agent(label, exe, script, log) {
 </dict></plist>\n`;
 }
 export function taskArguments(label, exe, script) {
-  if ([exe, script].some((s) => /["\r\n%]/.test(s)))
-    throw Error("Unsupported character in helper path.");
   return [
     "/Create",
     "/SC",
@@ -44,7 +43,7 @@ export function taskArguments(label, exe, script) {
     "/TN",
     label,
     "/TR",
-    `"${exe}" "${script}" --refresh`,
+    taskCommand(exe, script),
   ];
 }
 export function manage(base, app, enable, options = {}) {

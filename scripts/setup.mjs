@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { basename, join, dirname, resolve, delimiter } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { installedVersion, installFolder, publish, installKey, isRunning } from "./updates.mjs";
+import { repairWindowsTask } from "./windows-task.mjs";
 import { manage } from "./follow.mjs";
 import { build } from "./build.mjs";
 import { kit, overlay } from "./overlay.mjs";
@@ -221,6 +222,7 @@ async function setup() {
   const interactive = process.stdin.isTTY && !command;
   let updater;
   if (app && interactive) {
+    if (win) repairWindowsTask(base, app);
     const helper = join(base, "restart", installKey(app.path));
     const enabled = existsSync(join(helper, "config.json"));
     if (

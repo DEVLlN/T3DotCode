@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { taskCommand } from "../scripts/windows-task.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -111,10 +113,43 @@ test("per-user launch definitions preserve spaces and reserve a limited interact
   assert.match(xml, /A &amp; B/);
   assert.match(xml, /<integer>600<\/integer>/);
   const args = taskArguments("test", "C:\\A B\\node.exe", "C:\\Foo Bar\\setup.mjs");
-  assert.equal(args.at(-1), '"C:\\A B\\node.exe" "C:\\Foo Bar\\setup.mjs" --refresh');
+  assert.ok(
+    args
+      .at(-1)
+      .endsWith(
+        String.raw`\System32\wscript.exe" //B //NoLogo "C:\Foo Bar\background.js" "C:\A B\node.exe" refresh`,
+      ),
+  );
+  assert.ok(taskCommand("C:\\A B\\node.exe", "C:\\Foo Bar\\restart.mjs").endsWith('" restart'));
   assert.ok(args.includes("LIMITED") && args.includes("/IT"));
   assert.throws(() => taskArguments("test", "%unsafe%", "script"), /Unsupported/);
 });
+
+test(
+  "Windows launcher waits for Node and returns its exit code for each helper",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "Dot launcher "));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const launcher = join(folder, "background.js");
+    writeFileSync(launcher, readFileSync(new URL("../scripts/background.js", import.meta.url)));
+    for (const [mode, entry, args] of [
+      ["restart", "restart.mjs", []],
+      ["refresh", "setup.mjs", ["--refresh"]],
+    ]) {
+      writeFileSync(
+        join(folder, entry),
+        `process.exit(JSON.stringify(process.argv.slice(2)) === '${JSON.stringify(args)}' ? 42 : 1)`,
+      );
+      const result = spawnSync(
+        join(process.env.SystemRoot, "System32", "wscript.exe"),
+        ["//B", "//NoLogo", launcher, process.execPath, mode],
+        { timeout: 15000 },
+      );
+      assert.equal(result.status, 42, result.error?.message);
+    }
+  },
+);
 
 test("restart prepares the whole replacement before quitting, then reopens the verified build", async (t) => {
   const { activate } = await import("../scripts/restart.mjs");

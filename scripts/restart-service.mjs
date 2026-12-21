@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { taskCommand } from "./windows-task.mjs";
 import { kit } from "./overlay.mjs";
 import { checkedDirectory, installKey, installFolder, installedVersion } from "./updates.mjs";
 
@@ -71,7 +72,6 @@ export function configureRestart(base, app, enable) {
       registered = true;
       execFileSync("/bin/launchctl", ["bootstrap", domain, plist]);
     } else {
-      if ([exe, script].some((s) => /["\r\n%]/.test(s))) throw Error("Invalid path.");
       // Interactive user only. The scheduler ignores starts while the helper is running.
       execFileSync(tasks, [
         "/Create",
@@ -85,7 +85,7 @@ export function configureRestart(base, app, enable) {
         "/MO",
         "5",
         "/TR",
-        `"${exe}" "${script}"`,
+        taskCommand(exe, script),
       ]);
       registered = true;
       execFileSync(tasks, ["/Run", "/TN", label]);

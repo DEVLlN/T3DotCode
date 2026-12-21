@@ -26,6 +26,8 @@ Open **Dot → … → Check for T3DotCode updates** to see your installed versi
 
 The installer includes a per-user updater by default. It listens on localhost for the selected app and runs at sign-in through a macOS LaunchAgent or a limited interactive Windows scheduled task. It checks the requesting process and downloads only the selected stable release. If no exact package exists, the fallback runs verified release build scripts with your user permissions. Only enable updates if you trust the publisher. Choose **n** during setup for manual downloads instead.
 
+**Windows users seeing a Node window:** Run T3DotCode-Setup.cmd once and select your existing installation. Setup changes the existing scheduled task to launch Node without a console through Windows Script Host. An already open console may stay visible until you sign out. Updating the interface alone cannot change a Windows scheduled task.
+
 **Coming from v1.2 or earlier?** Run the installer once for your existing app and accept the updater option to get live reload. Older helpers can still install releases using their original restart flow. If you enabled the separate compatibility checks, run `--unfollow` first. A failed file check restores the previous folder. For recovery choose **View → Restore Bundled Frontend**.
 
 To disable it, run `./T3DotCode.command --disable-restart "/Applications/T3 Code.app"` or `T3DotCode.cmd --disable-restart "C:\Apps\T3 Code"` with your actual installation path. Use `--enable-restart` to turn it back on. Choose either this helper or the compatibility checks below for each installation.

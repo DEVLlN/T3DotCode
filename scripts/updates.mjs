@@ -127,6 +127,7 @@ export function publish({
   inspect = inspectApp,
   adoptHash,
   beforeSwitch,
+  reload,
 }) {
   const parent = dirname(live),
     key = installKey(app.path);
@@ -153,7 +154,7 @@ export function publish({
         existsSync(join(live, "index.html"))
       )
         return { live, state: "current" };
-      if (!beforeSwitch && running(app)) return { live, state: "pending" };
+      if (!beforeSwitch && !reload && running(app)) return { live, state: "pending" };
     }
     const hash = verifyBundle(target);
     copyTree(target, stage);
@@ -172,7 +173,17 @@ export function publish({
     const now = inspect(app.path);
     if (!now.supported || now.version !== app.version)
       throw Error("T3 changed during the build. Retry after its update finishes.");
-    if (exists && running(app)) return { live, state: "pending" };
+    if (reload) {
+      // T3 watches the parent for a replaced frontend folder. Only an explicit
+      // request from that running frontend can switch without closing T3.
+      if (
+        !old ||
+        old.hash !== reload.previousHash ||
+        verifyBundle(live, { installed: true }) !== old.hash ||
+        !reload.connected()
+      )
+        throw Error("Frontend changed or disconnected");
+    } else if (exists && running(app)) return { live, state: "pending" };
     if (exists) renameSync(live, backup);
     try {
       renameSync(stage, live);

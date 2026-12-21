@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        version: ['0.1.17', '0.1.18-nightly.20261220.6533']
+        version: ['0.1.17', '0.1.18-nightly.20261220.6533', '0.1.18-nightly.20261221.6574', '0.1.18-nightly.20261221.6587']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -42,3 +42,15 @@ jobs:
           if (-not (Select-String -Path "$($dist.Directory.FullName)/assets/*.js" -Pattern 't3dotcode.connected' -SimpleMatch -Quiet)) {
             throw 'Missing Dot bridge'
           }
+      - name: Package portable interface
+        if: runner.os == 'macOS'
+        run: |
+          node=("$HOME"/.t3dotcode/node-v*/bin/node)
+          "${node[0]}" --input-type=module -e 'import {pack} from "./scripts/prebuilt.mjs"; await pack(process.argv[1], ".")' "$HOME"/.t3dotcode/frontends/${{ matrix.version }}-*
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: runner.os == 'macOS'
+        with:
+          name: web-${{ matrix.version }}
+          path: T3DotCode-web-${{ matrix.version }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0

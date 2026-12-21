@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-export const dotVersion = "1.2.0";
+export const dotVersion = "1.3.0";
 const repo = "DEVLlN/T3DotCode";
 const day = 86_400_000;
 const reminder = "t3dotcode.remind";
@@ -101,13 +101,13 @@ export function DotUpdateBadge() {
           onClick={() => setOpen(true)}
           aria-label={
             ready
-              ? "Restart T3"
+              ? "Apply T3DotCode update"
               : preparing
                 ? "Preparing update"
                 : `T3DotCode update ${release.tag}`
           }
         >
-          {ready ? "Restart" : preparing ? "Updating…" : "Update"}
+          {ready ? "Apply" : preparing ? "Updating…" : "Update"}
         </Button>
       )}
       {open && <DotUpdates onClose={() => setOpen(false)} />}
@@ -131,7 +131,11 @@ async function restartEndpoint() {
     signal: AbortSignal.timeout(2500),
   });
   if (response.ok && (await response.text()) === "T3DotCode")
-    return { url, stage: response.headers.get("X-T3DotCode-Stage") };
+    return {
+      url,
+      reload: response.headers.get("X-T3DotCode-Reload") === "1",
+      stage: response.headers.get("X-T3DotCode-Stage"),
+    };
 }
 
 export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?: boolean }) {
@@ -174,6 +178,10 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
       });
       if (result.status !== (defer ? 202 : 204)) throw Error("Update unavailable");
       setState({ ...state, preparing: false, ready: defer });
+      if (!defer && endpoint?.reload) {
+        // T3 normally force-reloads within 300 ms. Cover hosts without a watcher.
+        window.setTimeout(() => window.location.reload(), 2000);
+      }
     } catch {
       setState({ ...state, preparing: false, ready: false, updateFailed: true });
     } finally {
@@ -199,11 +207,15 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
           <DialogTitle>{release ? `T3DotCode ${release.tag}` : "T3DotCode updates"}</DialogTitle>
           <DialogDescription role="status">
             {updating
-              ? "Preparing the update… T3 will restart when it’s ready."
+              ? endpoint?.reload
+                ? "Updating T3DotCode…"
+                : "Preparing the update… T3 will restart when it’s ready."
               : preparing
                 ? "Preparing the update… You can keep working."
                 : ready
-                  ? "Ready to install. Restart now or quit T3 when you’re done."
+                  ? endpoint?.reload
+                    ? "Save your drafts before reloading."
+                    : "Ready to install. Restart now or quit T3 when you’re done."
                   : checking
                     ? "Checking GitHub…"
                     : error
@@ -222,7 +234,9 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
               </section>
             )}
             {updateFailed && <p role="alert">Update failed. Download the release or retry.</p>}
-            {endpoint?.stage && !updateFailed ? (
+            {endpoint?.reload && !updateFailed ? (
+              <p>Save your drafts. Only the interface will reload.</p>
+            ) : endpoint?.stage && !updateFailed ? (
               <label className="flex items-center gap-2 mt-3">
                 <input
                   type="checkbox"
@@ -267,10 +281,10 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
           ) : ready && endpoint && release ? (
             <>
               <Button variant="ghost" onClick={onClose}>
-                Restart later
+                {endpoint.reload ? "Later" : "Restart later"}
               </Button>
               <Button onClick={() => void install(endpoint.url, release.tag, "restart")}>
-                Restart now
+                {endpoint.reload ? "Reload now" : "Restart now"}
               </Button>
             </>
           ) : release && url ? (
@@ -283,8 +297,16 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
                   onClose();
                 }}
               >
-                Remind me later
+                {endpoint?.reload ? "Later" : "Remind me later"}
               </Button>
+              {endpoint?.reload && !updateFailed && (
+                <Button
+                  variant="outline"
+                  onClick={() => void install(endpoint.url, release.tag, "prepare")}
+                >
+                  Install on quit
+                </Button>
+              )}
               {probing ? (
                 <Button disabled>Checking…</Button>
               ) : endpoint && !updateFailed ? (
@@ -293,11 +315,15 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
                     void install(
                       endpoint.url,
                       release.tag,
-                      endpoint.stage && !automatic ? "prepare" : "auto",
+                      endpoint.stage && !automatic && !endpoint.reload ? "prepare" : "auto",
                     )
                   }
                 >
-                  {endpoint.stage && !automatic ? "Update" : "Update and Restart"}
+                  {endpoint.reload
+                    ? "Update and reload"
+                    : endpoint.stage && !automatic
+                      ? "Update"
+                      : "Update and Restart"}
                 </Button>
               ) : (
                 <Button

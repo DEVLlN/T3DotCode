@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { prebuilt } from "./prebuilt.mjs";
 import { inspectApp } from "./detect.mjs";
 import {
   installKey,
@@ -31,6 +32,8 @@ async function prepare(tag, app, temp) {
   const release = await metadata.json();
   if (release.draft !== false || release.prerelease !== false || release.tag_name !== tag)
     throw Error("Release changed");
+  const packaged = await prebuilt(base, app.version, tag, release);
+  if (packaged) return packaged;
   const asset = release.assets.find((a) => a.name === "T3DotCode.tar.gz");
   if (!asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest) || asset.size > 10_000_000)
     throw Error("No verified release package");
@@ -116,7 +119,6 @@ async function stage(path, tag) {
     tag.localeCompare(previous, "en", { numeric: true }) <= 0 ||
     !app.supported ||
     old?.install !== installKey(path) ||
-    old.version !== app.version ||
     verifyBundle(live, { installed: true }) !== old.hash
   )
     throw Error("Installation changed");
@@ -143,9 +145,15 @@ export function applyPrepared(prepared, connected, running = isRunning, inspect 
     verifyBundle(target) !== hash
   )
     throw Error("Update files changed");
-  const result = connected
-    ? activate({ app, live, target, connected })
-    : publish({ base, app, live, target, running, inspect });
+  const result = publish({
+    base,
+    app,
+    live,
+    target,
+    running,
+    inspect,
+    reload: connected && { connected, previousHash },
+  });
   return result.state === "installed";
 }
 
@@ -184,7 +192,8 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       return res.writeHead(204).end();
     }
     if (req.method === "GET") {
-      res.setHeader("Access-Control-Expose-Headers", "X-T3DotCode-Stage");
+      res.setHeader("Access-Control-Expose-Headers", "X-T3DotCode-Stage, X-T3DotCode-Reload");
+      res.setHeader("X-T3DotCode-Reload", "1");
       res.setHeader("X-T3DotCode-Stage", ready?.tag ?? "available");
       return res.writeHead(200).end("T3DotCode");
     }
@@ -205,7 +214,7 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
         }
         return res.writeHead(202).end();
       }
-      // Only the original v1.1 endpoint combines preparation and restart.
+      // The original endpoint combines preparation and activation.
       if (req.url.endsWith("/restart") && ready?.tag !== tag) return res.writeHead(409).end();
       const update = ready?.tag === tag ? ready : await prepareUpdate(path, tag);
       if (!apply(update, () => !res.destroyed)) throw Error("Could not apply update");

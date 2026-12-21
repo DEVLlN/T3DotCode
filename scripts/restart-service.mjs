@@ -41,7 +41,10 @@ export function configureRestart(base, app, enable) {
   cpSync(join(kit, "scripts"), scripts, { recursive: true });
   const script = join(scripts, "restart.mjs");
   const exe = process.execPath;
-  writeFileSync(config, JSON.stringify({ path: app.path, staging: true }), { mode: 0o600, flag: "wx" });
+  writeFileSync(config, JSON.stringify({ path: app.path, staging: true, reload: true }), {
+    mode: 0o600,
+    flag: "wx",
+  });
   let registered = false;
   try {
     if (mac) {

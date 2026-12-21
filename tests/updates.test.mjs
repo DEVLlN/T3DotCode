@@ -267,3 +267,39 @@ test("preparing never requests a quit, and Restart now reuses only the selected 
   assert.equal((await send("/restart", "v1.3.0")).status, 204);
   assert.deepEqual(events, ["prepare", "v1.3.0"]);
 });
+
+test("live reload requires a connected client and replaces the watched folder without quitting", async (t) => {
+  const { applyPrepared } = await import("../scripts/restart.mjs");
+  const { verifyBundle } = await import("../scripts/updates.mjs");
+  const { args, make, app } = fixture(t);
+  const { live } = publish(args);
+  const target = make("next");
+  const prepared = {
+    app,
+    live,
+    target,
+    previousHash: installedVersion(live).hash,
+    hash: verifyBundle(target),
+  };
+  assert.throws(
+    () =>
+      applyPrepared(
+        prepared,
+        () => false,
+        () => true,
+        () => app,
+      ),
+    /disconnected/,
+  );
+  assert.equal(installedVersion(live).build, app.version);
+  assert.equal(
+    applyPrepared(
+      prepared,
+      () => true,
+      () => true,
+      () => app,
+    ),
+    true,
+  );
+  assert.equal(installedVersion(live).build, "next");
+});

@@ -2,37 +2,31 @@
 
 **An unofficial ChatGPT Dot add-on for the T3 Code desktop app.** Independent of T3 Tools and OpenAI.
 
-**Keep your existing T3 installation.** T3DotCode builds a matching interface that runs inside your installed Stable or Nightly app. The app keeps its own backend, projects, chats, settings, updates and code signature. No second T3 app, Chrome extension or separate server is required.
+**Keep your existing T3 installation.** T3DotCode installs a matching interface that runs inside your installed Stable or Nightly app. The app keeps its own backend, projects, chats, settings, updates and code signature. No second T3 app, Chrome extension or separate server is required.
 
 ## Set up
 
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
 2. On **Windows**, download and run [T3DotCode-Setup.cmd](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.cmd). It verifies and extracts the latest stable ZIP for you. On **macOS**, [download the ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip), extract it and open **T3DotCode.command**. Review the source before running it.
 3. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
-4. Wait for **Ready for T3 Code**. For one-click add-on updates, say yes to **Enable Update and Restart** when prompted. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
+4. Press Enter to include in-app updates in setup. Wait for **Ready for T3 Code**. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
 
 **Trust matters.** A custom frontend runs with your T3 permissions, including access to conversations, connected environments and command execution. Keep the generated folder private. Only select a build you trust. See [T3’s custom frontend guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md).
 
 ### What the setup does
 
-The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windows `%USERPROFILE%\.t3dotcode`). Rerunning setup reuses a completed matching build. It never replaces T3 files or changes T3's frontend preference on your behalf.
+The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windows `%USERPROFILE%\.t3dotcode`). Setup downloads the prebuilt web interface for your exact T3 version and verifies its SHA-256 digest against GitHub. If there is no matching package it builds from source locally. A failed verification stops installation. It never replaces T3 files or changes T3's frontend preference on your behalf.
 
 ### T3DotCode updates
 
 Open **Dot → … → Check for T3DotCode updates** to see your installed version. The sidebar also checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. An **Update** badge beside Dot indicates a newer stable version.
 
-**One-time setup for older installations** — Run the installer above for your existing app. If you previously enabled compatibility checks, run `--unfollow` first. Save your work, accept the restart and answer yes to enable or upgrade the update helper. The v1.1 helper still supports **Update and Restart** but needs this upgrade to offer **Restart later**.
+**Update and reload** downloads the matching interface and replaces the trusted folder after verification. Save your drafts first. T3 reloads its window while the app, servers and agents keep running. Choose **Install on quit** to stage the update and apply it on a normal quit, or **Later** to postpone the download for a day.
 
-**For future releases**, open the badge and select **Update**. Choose **Keep working** to dismiss the progress dialog. Once the update is ready, the badge changes to **Restart**.
+The installer includes a per-user updater by default. It listens on localhost for the selected app and runs at sign-in through a macOS LaunchAgent or a limited interactive Windows scheduled task. It checks the requesting process and downloads only the selected stable release. If no exact package exists, the fallback runs verified release build scripts with your user permissions. Only enable updates if you trust the publisher. Choose **n** during setup for manual downloads instead.
 
-- **Restart now** asks T3 to quit, installs the verified build and reopens T3.
-- **Restart later** leaves your session alone. Click the **Restart** badge when ready, or quit T3 normally. The running helper installs the update after T3 exits and leaves it closed. If the helper stops before then, select **Update** again.
-- To skip the second prompt, save your work and check **Restart automatically when ready** before clicking **Update and Restart**.
-
-A failed file check restores the previous folder. If the interface loads incorrectly, choose **View → Restore Bundled Frontend**.
-
-The optional helper runs under your account on localhost for the selected app. It uses a macOS LaunchAgent or a limited interactive Windows scheduled task. A click authorizes it to download the latest stable T3DotCode package, verify its SHA-256 digest against GitHub and run its build scripts with your permissions. Enable it only if you trust the release publisher. Without it, choose **Download update** and use the launcher. If T3 itself changes version, rerun setup for that version.
+**Coming from v1.2 or earlier?** Run the installer once for your existing app and accept the updater option to get live reload. Older helpers can still install releases using their original restart flow. If you enabled the separate compatibility checks, run `--unfollow` first. A failed file check restores the previous folder. For recovery choose **View → Restore Bundled Frontend**.
 
 To disable it, run `./T3DotCode.command --disable-restart "/Applications/T3 Code.app"` or `T3DotCode.cmd --disable-restart "C:\Apps\T3 Code"` with your actual installation path. Use `--enable-restart` to turn it back on. Choose either this helper or the compatibility checks below for each installation.
 
@@ -122,7 +116,7 @@ Based on [T3 Code](https://github.com/pingdotgg/t3code). See [LICENSE](LICENSE) 
 
 ### Publishing a release
 
-Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leading v. After desktop checks pass, attach both archives and `T3DotCode-Setup.cmd` from the same release commit to the matching GitHub tag before publishing it as stable.
+Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leading v. After desktop checks pass, download the web artifacts with `gh run download RUN_ID --pattern "web-*" --dir packages`. Attach every `packages/web-*/T3DotCode-web-*.tar.gz`, both archives below and `T3DotCode-Setup.cmd` from the same release commit to the matching GitHub tag before publishing it as stable.
 
 ```sh
 git archive --format=zip --prefix=T3DotCode/ -o T3DotCode.zip HEAD

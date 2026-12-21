@@ -13,6 +13,7 @@ import {
   writeFileSync,
   renameSync,
 } from "node:fs";
+import { prebuilt } from "./prebuilt.mjs";
 import { activate } from "./restart.mjs";
 import { configureRestart } from "./restart-service.mjs";
 import { pipeline } from "node:stream/promises";
@@ -207,6 +208,30 @@ async function setup() {
     throw Error("Disable Update and Restart before switching to --follow.");
   const version = app ? app.version : choice;
   const live = app ? config?.live || installFolder(base, app) : null;
+  const interactive = process.stdin.isTTY && !command;
+  let updater;
+  if (app && interactive) {
+    const helper = join(base, "restart", installKey(app.path));
+    const enabled = existsSync(join(helper, "config.json"));
+    if (
+      (!enabled || JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).reload !== true) &&
+      !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
+    ) {
+      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const answer = await prompt.question(
+          enabled
+            ? "Upgrade the in-app updater for live reload? [Y/n] "
+            : "Install with in-app updates? Runs a local helper at sign-in for updates you select. [Y/n] ",
+        );
+        if (/^(y(es)?)?$/i.test(answer.trim())) {
+          updater = enabled ? "upgrade" : "install";
+        }
+      } finally {
+        prompt.close();
+      }
+    }
+  }
   if (refresh) {
     const current = installedVersion(live);
     if (current && current.install !== installKey(app.path))
@@ -236,74 +261,81 @@ async function setup() {
   // Failed unattended builds get a one-hour cooldown, preventing repeated
   // downloads or builds when a tag or a compatible source patch is missing.
   record("building");
-  const release = await resolveRelease(version);
-  const root = join(base, "frontends");
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  let target = join(root, version + "-" + fingerprint());
-  if (!existsSync(join(target, "index.html"))) {
-    const temp = mkdtempSync(join(base, "work-"));
-    try {
-      await source(release, temp);
-      overlay(temp, version);
-      const pkg = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
-      if (!/^pnpm@12\.\d+\.\d+$/.test(pkg.packageManager))
-        throw Error("Unsupported upstream build tool version.");
-      const env = {
-        ...process.env,
-        CI: "1",
-        PATH: dirname(process.execPath) + delimiter + process.env.PATH,
-      };
-      const runner = join(temp, ".installer");
-      mkdirSync(runner);
-      console.log("Preparing web dependencies…");
-      execFileSync(
-        process.execPath,
-        [
-          join(npm, "bin/npm-cli.js"),
-          "install",
-          "--prefix",
-          runner,
-          "--no-audit",
-          "--no-fund",
-          "--ignore-scripts",
-          "--no-save",
-          pkg.packageManager,
-        ],
-        { cwd: runner, env, stdio: "inherit" },
-      );
-      execFileSync(
-        process.execPath,
-        [
-          join(runner, "node_modules/pnpm/bin/pnpm.mjs"),
-          "--filter",
-          ".",
-          "--filter",
-          "@t3tools/web...",
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-          "--reporter=append-only",
-        ],
-        { cwd: temp, env, stdio: "inherit" },
-      );
-      console.log("Building the interface for T3 Code", version);
-      const dist = build(temp, version);
-      writeFileSync(join(dist, ".upstream"), release.commit);
-      const versionMatch = readFileSync(join(kit, "web/DotUpdates.tsx"), "utf8").match(
-        /export const dotVersion = "(\d+\.\d+\.\d+)";/,
-      );
-      if (!versionMatch) throw Error("Missing T3DotCode version");
-      writeFileSync(join(dist, ".dot-version"), "v" + versionMatch[1]);
-      renameSync(dist, target);
-    } finally {
-      rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
+  const versionMatch = readFileSync(join(kit, "web/DotUpdates.tsx"), "utf8").match(
+    /export const dotVersion = "(\d+\.\d+\.\d+)";/,
+  );
+  if (!versionMatch) throw Error("Missing T3DotCode version");
+  const tag = "v" + versionMatch[1];
+  // CI and explicit source builds always compile. Released installers and older
+  // helpers requesting --print-target prefer the matching published assets.
+  let target =
+    app || process.argv[4] === "--print-target" ? await prebuilt(base, version, tag) : undefined;
+  if (!target) {
+    const release = await resolveRelease(version);
+    const root = join(base, "frontends");
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    target = join(root, version + "-" + fingerprint());
+    if (!existsSync(join(target, "index.html"))) {
+      const temp = mkdtempSync(join(base, "work-"));
+      try {
+        await source(release, temp);
+        overlay(temp, version);
+        const pkg = JSON.parse(readFileSync(join(temp, "package.json"), "utf8"));
+        if (!/^pnpm@12\.\d+\.\d+$/.test(pkg.packageManager))
+          throw Error("Unsupported upstream build tool version.");
+        const env = {
+          ...process.env,
+          CI: "1",
+          PATH: dirname(process.execPath) + delimiter + process.env.PATH,
+        };
+        const runner = join(temp, ".installer");
+        mkdirSync(runner);
+        console.log("Preparing web dependencies…");
+        execFileSync(
+          process.execPath,
+          [
+            join(npm, "bin/npm-cli.js"),
+            "install",
+            "--prefix",
+            runner,
+            "--no-audit",
+            "--no-fund",
+            "--ignore-scripts",
+            "--no-save",
+            pkg.packageManager,
+          ],
+          { cwd: runner, env, stdio: "inherit" },
+        );
+        execFileSync(
+          process.execPath,
+          [
+            join(runner, "node_modules/pnpm/bin/pnpm.mjs"),
+            "--filter",
+            ".",
+            "--filter",
+            "@t3tools/web...",
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+            "--reporter=append-only",
+          ],
+          { cwd: temp, env, stdio: "inherit" },
+        );
+        console.log("Building the interface for T3 Code", version);
+        const dist = build(temp, version);
+        writeFileSync(join(dist, ".upstream"), release.commit);
+        writeFileSync(join(dist, ".dot-version"), tag);
+        writeFileSync(join(dist, ".t3-version"), version);
+        renameSync(dist, target);
+      } finally {
+        rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
+      }
     }
+    if (readFileSync(join(target, ".upstream"), "utf8") !== release.commit)
+      throw Error("Upstream commit mismatch.");
   }
-  if (readFileSync(join(target, ".upstream"), "utf8") !== release.commit)
-    throw Error("Upstream commit mismatch.");
   if (!app && process.argv[4] === "--print-target") return console.log(target);
   if (app) {
-    const interactive = process.stdin.isTTY && !command;
     let restart = false;
     const installed = interactive && installedVersion(live);
     if (installed && installed.build !== basename(target) && isRunning(app)) {
@@ -339,27 +371,12 @@ async function setup() {
     }
     if (refresh) return;
     if (command === "--enable-restart") return configureRestart(base, app, true);
-    const helper = join(base, "restart", installKey(app.path));
-    const enabled = existsSync(join(helper, "config.json"));
-    if (
-      interactive &&
-      (!enabled ||
-        JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).staging !== true) &&
-      !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
-    ) {
-      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    if (updater) {
       try {
-        const answer = await prompt.question(
-          enabled
-            ? "Upgrade your existing helper to support Restart later? [y/N] "
-            : "Enable Update and Restart? Runs a per-user localhost helper at sign-in. Only installs GitHub releases you select. [y/N] ",
-        );
-        if (/^y(es)?$/i.test(answer.trim())) {
-          if (enabled) configureRestart(base, app, false);
-          configureRestart(base, app, true);
-        }
-      } finally {
-        prompt.close();
+        if (updater === "upgrade") configureRestart(base, app, false);
+        configureRestart(base, app, true);
+      } catch (error) {
+        console.error("In-app updates unavailable. The frontend is installed.", error.message);
       }
     }
     if (interactive && result.backup) {
@@ -380,23 +397,6 @@ async function setup() {
   if (process.stdin.isTTY && !process.argv[2]) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      if (
-        app &&
-        !existsSync(join(base, "restart", installKey(app.path), "config.json")) &&
-        !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
-      ) {
-        console.log(
-          "Optional per-user helper checks T3 every 10 minutes. It downloads and builds exact official release tags, including future untested versions. It switches only with T3 closed.",
-        );
-        const enable = await rl.question("Enable automatic T3 compatibility updates? [y/N] ");
-        if (["y", "yes"].includes(enable.trim().toLowerCase())) {
-          try {
-            manage(base, app, true);
-          } catch (error) {
-            console.error("Automatic checks could not be enabled.", error.message);
-          }
-        }
-      }
       const answer = await rl.question("Copy the folder path to your clipboard? [Y/n] ");
       if (["", "y", "yes"].includes(answer.trim().toLowerCase())) {
         execFileSync(win ? "clip.exe" : "/usr/bin/pbcopy", [], {

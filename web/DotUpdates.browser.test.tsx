@@ -37,7 +37,9 @@ it("announces a stable release, opens only its pinned download and snoozes it", 
     expect(openExternal).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole("button", { name: "Download update" }));
     expect(openExternal).toHaveBeenCalledWith(
-      "https://github.com/DEVLlN/T3DotCode/releases/download/v10.0.0/T3DotCode.zip",
+      navigator.platform.startsWith("Win")
+        ? "https://github.com/DEVLlN/T3DotCode/releases/download/v10.0.0/T3DotCode-Setup.cmd"
+        : "https://github.com/DEVLlN/T3DotCode/releases/download/v10.0.0/T3DotCode.zip",
     );
     await userEvent.click(page.getByRole("button", { name: "Remind me later" }));
     await expect.element(badge).not.toBeInTheDocument();

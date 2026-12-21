@@ -106,7 +106,7 @@ export function activate(
   }
 }
 
-async function update(path, tag, connected) {
+async function stage(path, tag) {
   const app = inspectApp(path);
   const live = installFolder(base, app);
   const old = installedVersion(live);
@@ -128,23 +128,52 @@ async function update(path, tag, connected) {
       verifyBundle(live, { installed: true }) !== old.hash
     )
       throw Error("Installation changed during build");
-    const result = activate({ app, target, live, connected });
-    if (result.state !== "installed") throw Error("Update was not applied");
+    return { app, live, target, tag, previousHash: old.hash, hash: verifyBundle(target) };
   } finally {
     rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-export function restartServer(path, perform = update, owns = fromApp) {
+export function applyPrepared(prepared, connected, running = isRunning, inspect = inspectApp) {
+  const { app, live, target, previousHash, hash } = prepared;
+  if (!connected && running(app)) return false;
+  if (
+    installedVersion(live)?.hash !== previousHash ||
+    verifyBundle(live, { installed: true }) !== previousHash ||
+    verifyBundle(target) !== hash
+  )
+    throw Error("Update files changed");
+  const result = connected
+    ? activate({ app, live, target, connected })
+    : publish({ base, app, live, target, running, inspect });
+  return result.state === "installed";
+}
+
+export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply = applyPrepared) {
   const key = installKey(path);
   const port = 49152 + (parseInt(key.slice(0, 4), 16) % 16384);
   const origin = "t3code://app";
   let busy = false;
+  let ready;
+  let timer;
+  function clear() {
+    clearInterval(timer);
+    ready = undefined;
+  }
+  function onQuit() {
+    if (busy || !ready) return;
+    try {
+      // A normal quit installs the staged build without relaunching the app.
+      if (apply(ready)) clear();
+    } catch {
+      clear();
+    }
+  }
   const server = createServer(async (req, res) => {
     if (
       req.headers.host !== "127.0.0.1:" + port ||
       req.headers.origin !== origin ||
-      req.url !== "/" + key
+      !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url)
     )
       return res.writeHead(403).end();
     res.setHeader("Access-Control-Allow-Origin", origin);
@@ -154,7 +183,11 @@ export function restartServer(path, perform = update, owns = fromApp) {
       res.setHeader("Access-Control-Allow-Headers", "X-T3DotCode-Update");
       return res.writeHead(204).end();
     }
-    if (req.method === "GET") return res.writeHead(200).end("T3DotCode");
+    if (req.method === "GET") {
+      res.setHeader("Access-Control-Expose-Headers", "X-T3DotCode-Stage");
+      res.setHeader("X-T3DotCode-Stage", ready?.tag ?? "available");
+      return res.writeHead(200).end("T3DotCode");
+    }
     const tag = req.headers["x-t3dotcode-update"];
     if (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag))
       return res.writeHead(400).end();
@@ -162,7 +195,21 @@ export function restartServer(path, perform = update, owns = fromApp) {
     busy = true;
     try {
       if (!owns(req.socket, { path })) return res.writeHead(403).end();
-      await perform(path, tag, () => !res.destroyed);
+      if (req.url.endsWith("/prepare")) {
+        if (ready?.tag !== tag) {
+          const next = await prepareUpdate(path, tag);
+          clear();
+          ready = next;
+          timer = setInterval(onQuit, 5000);
+          timer.unref();
+        }
+        return res.writeHead(202).end();
+      }
+      // Only the original v1.1 endpoint combines preparation and restart.
+      if (req.url.endsWith("/restart") && ready?.tag !== tag) return res.writeHead(409).end();
+      const update = ready?.tag === tag ? ready : await prepareUpdate(path, tag);
+      if (!apply(update, () => !res.destroyed)) throw Error("Could not apply update");
+      clear();
       res.writeHead(204).end();
     } catch {
       res.writeHead(500).end();
@@ -170,6 +217,7 @@ export function restartServer(path, perform = update, owns = fromApp) {
       busy = false;
     }
   });
+  server.on("close", clear);
   return server.listen(port, "127.0.0.1");
 }
 

@@ -12,13 +12,21 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-export const dotVersion = "1.1.0";
+export const dotVersion = "1.2.0";
 const repo = "DEVLlN/T3DotCode";
 const day = 86_400_000;
 const reminder = "t3dotcode.remind";
 const versionPattern = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 type Release = { tag: string; notes: string };
-type State = { release?: Release; checking?: boolean; error?: boolean; muted?: boolean };
+type State = {
+  preparing?: boolean;
+  ready?: boolean;
+  updateFailed?: boolean;
+  release?: Release;
+  checking?: boolean;
+  error?: boolean;
+  muted?: boolean;
+};
 let state: State = {};
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -54,7 +62,7 @@ export function newerRelease(value: unknown): Release | undefined {
 }
 
 async function check() {
-  if (state.checking) return;
+  if (state.checking || state.preparing || state.ready) return;
   setState({ ...state, checking: true, error: false });
   try {
     const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
@@ -67,6 +75,7 @@ async function check() {
     if (!response.ok) throw Error("Release check failed");
     const release = newerRelease(await response.json());
     const [tag, until] = (localStorage.getItem(reminder) ?? "").split(":");
+    if (state.preparing || state.ready) return;
     setState({ release, muted: tag === release?.tag && Number(until) > Date.now() });
   } catch {
     // Keep a known update visible when GitHub is temporarily unreachable.
@@ -75,7 +84,7 @@ async function check() {
 }
 
 export function DotUpdateBadge() {
-  const { release, muted } = useSyncExternalStore(subscribe, () => state);
+  const { release, muted, preparing, ready } = useSyncExternalStore(subscribe, () => state);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!isElectron) return;
@@ -85,14 +94,20 @@ export function DotUpdateBadge() {
   }, []);
   return (
     <>
-      {release && !muted && (
+      {release && (!muted || preparing || ready) && (
         <Button
           size="xs-pill"
           className="ml-1 shrink-0"
           onClick={() => setOpen(true)}
-          aria-label={`T3DotCode update ${release.tag}`}
+          aria-label={
+            ready
+              ? "Restart T3"
+              : preparing
+                ? "Preparing update"
+                : `T3DotCode update ${release.tag}`
+          }
         >
-          Update
+          {ready ? "Restart" : preparing ? "Updating…" : "Update"}
         </Button>
       )}
       {open && <DotUpdates onClose={() => setOpen(false)} />}
@@ -115,32 +130,52 @@ async function restartEndpoint() {
     redirect: "error",
     signal: AbortSignal.timeout(2500),
   });
-  if (response.ok && (await response.text()) === "T3DotCode") return url;
+  if (response.ok && (await response.text()) === "T3DotCode")
+    return { url, stage: response.headers.get("X-T3DotCode-Stage") };
 }
 
 export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?: boolean }) {
-  const { release, checking, error } = useSyncExternalStore(subscribe, () => state);
+  const { release, checking, error, preparing, ready, updateFailed } = useSyncExternalStore(
+    subscribe,
+    () => state,
+  );
   const [failed, setFailed] = useState(false);
-  const [endpoint, setEndpoint] = useState<string>();
+  const [endpoint, setEndpoint] = useState<Awaited<ReturnType<typeof restartEndpoint>>>();
   const [updating, setUpdating] = useState(false);
-  const [manual, setManual] = useState(false);
+  const [automatic, setAutomatic] = useState(false);
+  const [probing, setProbing] = useState(true);
   useEffect(() => {
-    if (release) void restartEndpoint().then(setEndpoint, () => setEndpoint(undefined));
+    if (!release) return;
+    let active = true;
+    void restartEndpoint()
+      .catch(() => undefined)
+      .then((helper) => {
+        if (!active) return;
+        setEndpoint(helper);
+        setProbing(false);
+        if (!state.preparing && state.release === release)
+          setState({ ...state, ready: helper?.stage === release.tag });
+      });
+    return () => {
+      active = false;
+    };
   }, [release]);
-  async function restart(url: string, tag: string) {
-    setUpdating(true);
+  async function install(url: string, tag: string, mode: "prepare" | "restart" | "auto") {
+    const defer = mode === "prepare";
+    setUpdating(!defer);
+    setState({ ...state, checking: false, muted: false, preparing: defer, updateFailed: false });
     try {
-      const result = await fetch(url, {
+      const result = await fetch(mode === "auto" ? url : url + "/" + mode, {
         method: "POST",
         headers: { "X-T3DotCode-Update": tag },
         credentials: "omit",
         redirect: "error",
         signal: AbortSignal.timeout(20 * 60_000),
       });
-      if (result.status !== 204) throw Error("Update unavailable");
-      onClose();
+      if (result.status !== (defer ? 202 : 204)) throw Error("Update unavailable");
+      setState({ ...state, preparing: false, ready: defer });
     } catch {
-      setManual(true);
+      setState({ ...state, preparing: false, ready: false, updateFailed: true });
     } finally {
       setUpdating(false);
     }
@@ -148,8 +183,10 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
   useEffect(() => {
     if (refresh) void check();
   }, [refresh]);
+  const windows = navigator.platform.startsWith("Win");
   const url =
-    release && `https://github.com/${repo}/releases/download/${release.tag}/T3DotCode.zip`;
+    release &&
+    `https://github.com/${repo}/releases/download/${release.tag}/${windows ? "T3DotCode-Setup.cmd" : "T3DotCode.zip"}`;
   return (
     <Dialog
       open
@@ -163,16 +200,20 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
           <DialogDescription role="status">
             {updating
               ? "Preparing the update… T3 will restart when it’s ready."
-              : checking
-                ? "Checking GitHub…"
-                : error
-                  ? "Couldn’t check GitHub for updates."
-                  : release
-                    ? `Installed · v${dotVersion}`
-                    : `You’re up to date · v${dotVersion}`}
+              : preparing
+                ? "Preparing the update… You can keep working."
+                : ready
+                  ? "Ready to install. Restart now or quit T3 when you’re done."
+                  : checking
+                    ? "Checking GitHub…"
+                    : error
+                      ? "Couldn’t check GitHub for updates."
+                      : release
+                        ? `Installed · v${dotVersion}`
+                        : `You’re up to date · v${dotVersion}`}
           </DialogDescription>
         </DialogHeader>
-        {release && (
+        {release && !updating && !preparing && !ready && (
           <DialogPanel className="text-sm">
             {release.notes && (
               <section>
@@ -180,15 +221,26 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
                 <p className="mt-2 whitespace-pre-wrap break-words">{release.notes}</p>
               </section>
             )}
-            {endpoint && !manual ? (
-              !updating && <p>Save your work before restarting T3.</p>
+            {updateFailed && <p role="alert">Update failed. Download the release or retry.</p>}
+            {endpoint?.stage && !updateFailed ? (
+              <label className="flex items-center gap-2 mt-3">
+                <input
+                  type="checkbox"
+                  checked={automatic}
+                  onChange={(event) => setAutomatic(event.target.checked)}
+                />
+                Restart automatically when ready
+              </label>
+            ) : endpoint && !updateFailed ? (
+              <p>Save your work before restarting T3.</p>
             ) : (
-              <p>
-                {manual && "Automatic update unavailable. "}
-                Extract the ZIP and run{" "}
-                {navigator.platform.startsWith("Win") ? "T3DotCode.cmd" : "T3DotCode.command"}. Save
-                your work before restarting T3.
-              </p>
+              !probing && (
+                <p>
+                  {windows
+                    ? "Run T3DotCode-Setup.cmd."
+                    : "Extract the ZIP and run T3DotCode.command."}
+                </p>
+              )
             )}
             {failed && (
               <p role="alert">
@@ -198,13 +250,29 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
           </DialogPanel>
         )}
         <DialogFooter>
-          {error && (
+          {updateFailed && endpoint && (
+            <Button variant="outline" onClick={() => setState({ ...state, updateFailed: false })}>
+              Retry
+            </Button>
+          )}
+          {error && !updateFailed && (
             <Button variant="outline" onClick={check}>
               Retry
             </Button>
           )}
           {updating ? (
             <Button disabled>Updating…</Button>
+          ) : preparing ? (
+            <Button onClick={onClose}>Keep working</Button>
+          ) : ready && endpoint && release ? (
+            <>
+              <Button variant="ghost" onClick={onClose}>
+                Restart later
+              </Button>
+              <Button onClick={() => void install(endpoint.url, release.tag, "restart")}>
+                Restart now
+              </Button>
+            </>
           ) : release && url ? (
             <>
               <Button
@@ -217,9 +285,19 @@ export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?
               >
                 Remind me later
               </Button>
-              {endpoint && !manual ? (
-                <Button onClick={() => void restart(endpoint, release.tag)}>
-                  Update and Restart
+              {probing ? (
+                <Button disabled>Checking…</Button>
+              ) : endpoint && !updateFailed ? (
+                <Button
+                  onClick={() =>
+                    void install(
+                      endpoint.url,
+                      release.tag,
+                      endpoint.stage && !automatic ? "prepare" : "auto",
+                    )
+                  }
+                >
+                  {endpoint.stage && !automatic ? "Update" : "Update and Restart"}
                 </Button>
               ) : (
                 <Button

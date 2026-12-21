@@ -7,8 +7,8 @@
 ## Set up
 
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
-2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) and extract the ZIP. Review the source before running it.
-3. On **macOS**, open **T3DotCode.command**. On **Windows**, open **T3DotCode.cmd**. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
+2. On **Windows**, download and run [T3DotCode-Setup.cmd](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.cmd). It verifies and extracts the latest stable ZIP for you. On **macOS**, [download the ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip), extract it and open **T3DotCode.command**. Review the source before running it.
+3. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
 4. Wait for **Ready for T3 Code**. For one-click add-on updates, say yes to **Enable Update and Restart** when prompted. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
 
@@ -22,9 +22,15 @@ The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windo
 
 Open **Dot → … → Check for T3DotCode updates** to see your installed version. The sidebar also checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. An **Update** badge beside Dot indicates a newer stable version.
 
-**Coming from v1.0.0 or earlier?** [Download the ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) once, extract it and run T3DotCode.command on macOS or T3DotCode.cmd on Windows. Select your existing app. Save your work, accept the restart prompt and answer yes to **Enable Update and Restart** in the launcher. If you previously enabled compatibility checks, run `--unfollow` first as described below.
+**One-time setup for older installations** — Run the installer above for your existing app. If you previously enabled compatibility checks, run `--unfollow` first. Save your work, accept the restart and answer yes to enable or upgrade the update helper. The v1.1 helper still supports **Update and Restart** but needs this upgrade to offer **Restart later**.
 
-**For the next release**, save your work and click **Update → Update and Restart**. Leave T3 open while the new interface builds. When it’s ready, the helper requests a normal quit, switches the files and reopens T3. No countdown or manual relaunch is needed. If T3 stays open, the switch stops. A failed file check restores the previous folder. If the interface loads incorrectly, choose **View → Restore Bundled Frontend**.
+**For future releases**, open the badge and select **Update**. Choose **Keep working** to dismiss the progress dialog. Once the update is ready, the badge changes to **Restart**.
+
+- **Restart now** asks T3 to quit, installs the verified build and reopens T3.
+- **Restart later** leaves your session alone. Click the **Restart** badge when ready, or quit T3 normally. The running helper installs the update after T3 exits and leaves it closed. If the helper stops before then, select **Update** again.
+- To skip the second prompt, save your work and check **Restart automatically when ready** before clicking **Update and Restart**.
+
+A failed file check restores the previous folder. If the interface loads incorrectly, choose **View → Restore Bundled Frontend**.
 
 The optional helper runs under your account on localhost for the selected app. It uses a macOS LaunchAgent or a limited interactive Windows scheduled task. A click authorizes it to download the latest stable T3DotCode package, verify its SHA-256 digest against GitHub and run its build scripts with your permissions. Enable it only if you trust the release publisher. Without it, choose **Download update** and use the launcher. If T3 itself changes version, rerun setup for that version.
 
@@ -116,7 +122,7 @@ Based on [T3 Code](https://github.com/pingdotgg/t3code). See [LICENSE](LICENSE) 
 
 ### Publishing a release
 
-Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leading v. After desktop checks pass, attach both archives from the same release commit to the matching GitHub tag before publishing it as stable.
+Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leading v. After desktop checks pass, attach both archives and `T3DotCode-Setup.cmd` from the same release commit to the matching GitHub tag before publishing it as stable.
 
 ```sh
 git archive --format=zip --prefix=T3DotCode/ -o T3DotCode.zip HEAD

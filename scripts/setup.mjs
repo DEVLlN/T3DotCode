@@ -339,17 +339,25 @@ async function setup() {
     }
     if (refresh) return;
     if (command === "--enable-restart") return configureRestart(base, app, true);
+    const helper = join(base, "restart", installKey(app.path));
+    const enabled = existsSync(join(helper, "config.json"));
     if (
       interactive &&
-      !existsSync(join(base, "restart", installKey(app.path), "config.json")) &&
+      (!enabled ||
+        JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).staging !== true) &&
       !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
     ) {
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = await prompt.question(
-          "Enable Update and Restart? Runs a per-user localhost helper at sign-in. Only installs GitHub releases you select. [y/N] ",
+          enabled
+            ? "Upgrade your existing helper to support Restart later? [y/N] "
+            : "Enable Update and Restart? Runs a per-user localhost helper at sign-in. Only installs GitHub releases you select. [y/N] ",
         );
-        if (/^y(es)?$/i.test(answer.trim())) configureRestart(base, app, true);
+        if (/^y(es)?$/i.test(answer.trim())) {
+          if (enabled) configureRestart(base, app, false);
+          configureRestart(base, app, true);
+        }
       } finally {
         prompt.close();
       }

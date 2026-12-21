@@ -197,3 +197,73 @@ test("restart refuses a foreign browser, unknown process and malformed version",
   }
   assert.equal(called, false);
 });
+
+test("Restart later keeps T3 running and publishes only after a normal quit", async (t) => {
+  const { applyPrepared } = await import("../scripts/restart.mjs");
+  const { verifyBundle } = await import("../scripts/updates.mjs");
+  const { args, make, app } = fixture(t);
+  const { live } = publish(args);
+  const target = make("next");
+  const prepared = {
+    app,
+    live,
+    target,
+    previousHash: installedVersion(live).hash,
+    hash: verifyBundle(target),
+  };
+  assert.equal(
+    applyPrepared(
+      prepared,
+      undefined,
+      () => true,
+      () => app,
+    ),
+    false,
+  );
+  assert.equal(installedVersion(live).build, app.version);
+  assert.equal(
+    applyPrepared(
+      prepared,
+      undefined,
+      () => false,
+      () => app,
+    ),
+    true,
+  );
+  assert.equal(installedVersion(live).build, "next");
+});
+
+test("preparing never requests a quit, and Restart now reuses only the selected build", async (t) => {
+  const { restartServer } = await import("../scripts/restart.mjs");
+  const { installKey } = await import("../scripts/updates.mjs");
+  const { app } = fixture(t);
+  const events = [];
+  const server = restartServer(
+    app.path,
+    async (_, tag) => {
+      events.push("prepare");
+      return { tag };
+    },
+    () => true,
+    (build, connected) => {
+      assert.equal(connected(), true);
+      events.push(build.tag);
+      return true;
+    },
+  );
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const url = "http://127.0.0.1:" + server.address().port + "/" + installKey(app.path);
+  const origin = "t3code://app";
+  const send = (action, tag) =>
+    fetch(url + action, { method: "POST", headers: { origin, "X-T3DotCode-Update": tag } });
+  assert.equal((await send("/prepare", "v1.3.0")).status, 202);
+  assert.equal(
+    (await fetch(url, { headers: { origin } })).headers.get("X-T3DotCode-Stage"),
+    "v1.3.0",
+  );
+  assert.equal((await send("/restart", "v1.4.0")).status, 409);
+  assert.deepEqual(events, ["prepare"]);
+  assert.equal((await send("/restart", "v1.3.0")).status, 204);
+  assert.deepEqual(events, ["prepare", "v1.3.0"]);
+});

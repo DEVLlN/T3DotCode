@@ -596,21 +596,38 @@ diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/sr
    const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
    const open = gate.gate.kind === "open";
    // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
-@@ -139,6 +148,13 @@
+@@ -139,6 +148,30 @@
          ) : null}
        </WizardHeader>
        <WizardPanel>
 +        {forDot && choice === dotApp && step === 2 && open && (
 +          <ol className="mb-4 list-decimal space-y-2 ps-5 text-sm">
-+            <li><T>Select <strong>Copy URL and open ChatGPT</strong> below. On the <strong>Plugins</strong> page (chatgpt.com/plugins), use your Dot’s account and select <strong>+ → Add custom MCP server</strong>.</T></li>
-+            <li><T>Paste the copied URL, choose <strong>OAuth</strong>, then create and install the plugin.</T></li>
-+            <li><T>Approve access in T3. Keep codes out of chat. Return here and select <strong>Done → Check access</strong>.</T></li>
++            <li><T>In T3, select <strong>Copy URL and open ChatGPT</strong> below.</T></li>
++            <li>
++              <T>
++                On the <a
++                  href="https://chatgpt.com/plugins"
++                  target="_blank"
++                  rel="noopener noreferrer"
++                  className="font-medium underline underline-offset-2"
++                  onClick={(event) => {
++                    if (!isElectron) return;
++                    event.preventDefault();
++                    openLink(event.currentTarget.href, m);
++                  }}
++                >ChatGPT Plugins</a> page, sign in with your Dot’s account.
++                Select <strong>+</strong>, then <strong>Add custom MCP server</strong>.
++              </T>
++            </li>
++            <li><T>Paste the URL from T3, choose <strong>OAuth</strong>, then create and install the plugin.</T></li>
++            <li><T>Approve access on T3’s approval page. Enter any one-time code there only.</T></li>
++            <li><T>Back in T3, select <strong>Done</strong>, then <strong>Check access</strong>. Review the draft and press <strong>Send</strong>.</T></li>
 +          </ol>
 +        )}
          {gate.gate.kind !== "open" ? (
            <GateScreen environment={environment} gate={gate} />
          ) : step === 0 ? (
-@@ -189,7 +205,7 @@
+@@ -189,7 +222,7 @@
                <T>Done</T>
              </Button>
            ) : (

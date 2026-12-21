@@ -48,9 +48,11 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 Open Dot, select **Connect T3** in the chat header and choose a machine. If you already connected T3 to ChatGPT, skip straight to **Check access**.
 
 1. Select **Set up ChatGPT**. T3 opens its own sharing wizard with ChatGPT selected. Sign in to T3 Connect and enable the selected machine’s tunnel if prompted. This makes the server reachable through T3 Connect. Review any linked machines shown in the wizard.
-2. Select **Copy URL and open ChatGPT**. On the [ChatGPT Plugins page](https://chatgpt.com/plugins), sign in with your Dot’s account and select **+ → Add custom MCP server**. Paste the URL, select **OAuth**, then create and install the plugin. Allow it for your Dot if prompted. This requires a ChatGPT account that supports custom plugins in Dot.
-3. Approve access in T3. Start with **Read-only** to inspect projects, threads and preferences. Some servers ask you to choose a level before opening ChatGPT and give you a one-time code. Enter that only on T3’s approval page. Never send a code, password or access token to Dot.
-4. Click **Done** to return to the same machine, then **Check access**. Review the draft and press **Send**. Check that Dot reports the expected machine. A ChatGPT session listed by name is only a hint. It cannot prove which account or Dot has access.
+2. In T3, select **Copy URL and open ChatGPT**. This copies the server address and opens [ChatGPT Plugins](https://chatgpt.com/plugins) in your browser.
+3. Sign in with your Dot’s account. On the **Plugins** page, select **+**, then **Add custom MCP server**. If that option is missing, check whether your account or workspace allows custom plugins.
+4. Paste the URL from T3, choose **OAuth**, then create and install the plugin. Allow it for your Dot if prompted.
+5. Approve access on T3’s approval page. Start with **Read-only** to inspect projects, threads and preferences. Some servers ask you to choose a level before opening ChatGPT and give you a one-time code. Enter it only on T3’s approval page.
+6. Back in T3, select **Done**, then **Check access**. Review the draft and press **Send**. Confirm that Dot reports the expected machine. A ChatGPT session listed by name alone cannot verify which Dot has access.
 
 Expand **Ask your Dot** to add an editable request to the composer. Try **Review threads**, **Start a thread** or **Change a preference**. With text already in the composer, **Use my draft** adds the selected environment ID above your own request. These instructions guide Dot. T3 enforces permissions. Thread actions require more than read-only access, and some settings require full access, which can allow commands and file edits without further approval.
 

@@ -31,6 +31,6 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>
 PLIST
-lipo -verify_arch arm64 x86_64 "$app/MacOS/T3DotCode"
+lipo "$app/MacOS/T3DotCode" -verify_arch arm64 x86_64
 plutil -lint "$app/Info.plist"
 hdiutil create -quiet -volname "T3DotCode Setup" -srcfolder "$work/disk" -format UDZO "$out/T3DotCode-Setup.dmg"

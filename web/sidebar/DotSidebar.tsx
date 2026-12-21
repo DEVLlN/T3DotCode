@@ -1,3 +1,4 @@
+import { DotUpdateBadge } from "../DotUpdates";
 import { useDotUnread } from "../dotInbox";
 import { useGT } from "gt-react";
 import { DotIcon, useDotIdentity } from "../DotIdentity";
@@ -12,7 +13,7 @@ export function DotSidebar() {
   const active = useLocation({ select: (l) => l.pathname === "/dot" });
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (
-    <div className="px-1 py-1">
+    <div className="flex items-center px-1 py-1">
       <button
         type="button"
         aria-current={active ? "page" : undefined}
@@ -20,7 +21,7 @@ export function DotSidebar() {
           if (isMobile) setOpenMobile(false);
           void navigate({ to: "/dot" });
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-accent aria-[current=page]:bg-accent focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-accent aria-[current=page]:bg-accent focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
       >
         <DotIcon className="size-5 shrink-0" />
         <span className="truncate">{name || gt`ChatGPT Dot`}</span>
@@ -33,6 +34,7 @@ export function DotSidebar() {
           </span>
         )}
       </button>
+      <DotUpdateBadge />
     </div>
   );
 }

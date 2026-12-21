@@ -1,3 +1,4 @@
+import { DotUpdates } from "./DotUpdates";
 import { DotApproval } from "./DotApproval";
 import type { PanelResult } from "./DotPanel";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -180,6 +181,7 @@ export function DotConversation() {
   const visible = full || opened;
   const panel = useDotPanel(full);
   const [workspace, setWorkspace] = useState<Section | null>(null);
+  const [updates, setUpdates] = useState(false);
   const [showEnvironments, setShowEnvironments] = useState(false);
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [draft, setDraft] = useState("");
@@ -669,6 +671,7 @@ export function DotConversation() {
           />
         </Suspense>
       )}
+      {updates && <DotUpdates refresh onClose={() => setUpdates(false)} />}
       {showEnvironments && (
         <Suspense fallback={null}>
           <DotEnvironments
@@ -799,6 +802,9 @@ export function DotConversation() {
                       ),
                     )
                   ))}
+                <MenuItem onClick={() => setUpdates(true)}>
+                  <T>Check for T3DotCode updates</T>
+                </MenuItem>
                 <MenuItem onClick={() => setShowEnvironments(true)}>
                   <T>T3 environments</T>
                 </MenuItem>

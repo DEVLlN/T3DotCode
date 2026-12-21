@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   createReadStream,
   createWriteStream,
@@ -13,9 +13,10 @@ import {
   writeFileSync,
   renameSync,
 } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
-import { join, dirname, resolve, delimiter } from "node:path";
+import { basename, join, dirname, resolve, delimiter } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { installedVersion, installFolder, publish, installKey, isRunning } from "./updates.mjs";
 import { manage } from "./follow.mjs";
@@ -283,6 +284,26 @@ async function setup() {
   if (readFileSync(join(target, ".upstream"), "utf8") !== release.commit)
     throw Error("Upstream commit mismatch.");
   if (app) {
+    const interactive = process.stdin.isTTY && !command;
+    let reopen = false;
+    const installed = interactive && installedVersion(live);
+    if (installed && installed.build !== basename(target) && isRunning(app)) {
+      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const answer = await prompt.question(
+          "Update and restart " + app.path + " after you quit it? [y/N] ",
+        );
+        reopen = ["y", "yes"].includes(answer.trim().toLowerCase());
+      } finally {
+        prompt.close();
+      }
+      if (!reopen) {
+        console.log("Update staged. Quit T3 and rerun setup to install it.");
+        return;
+      }
+      console.log("Save your work and quit T3 normally. Leave this window open.");
+      while (isRunning(app)) await delay(1500);
+    }
     const result = publish({ base, app, target, live, adoptHash: config?.adoptHash });
     target = result.live;
     record(result.state);
@@ -298,6 +319,26 @@ async function setup() {
       return;
     }
     if (refresh) return;
+    if (interactive && result.backup) {
+      console.log("T3DotCode is ready at", target);
+      if (existsSync(join(base, "helpers", installKey(app.path), "follow.json")))
+        console.log("Refresh the compatibility helper with --unfollow then --follow before T3 updates.");
+      if (reopen) {
+        if (!win) execFileSync("/usr/bin/open", [app.path]);
+        else {
+          const files = readdirSync(app.path).filter((name) =>
+            /^T3 Code(?: \((?:Beta|Nightly)\))?\.exe$/i.test(name),
+          );
+          if (files.length !== 1) return console.log("Reopen T3 manually.");
+          const child = spawn(join(app.path, files[0]), [], {
+            cwd: app.path, detached: true, stdio: "ignore",
+          });
+          child.once("error", () => console.error("Reopen T3 manually."));
+          child.unref();
+        }
+      }
+      return;
+    }
   }
   console.log("\nReady for T3 Code", version, "\n\n" + target + "\n");
   console.log("Only on first setup, save drafts and open View → Use Custom Frontend…");

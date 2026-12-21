@@ -65,7 +65,7 @@ export function checkedDirectory(dir) {
     throw Error("Unsafe update directory: " + dir);
 }
 const sha = (data) => createHash("sha256").update(data).digest("hex");
-export function verifyBundle(dir) {
+export function verifyBundle(dir, { installed = false } = {}) {
   checkedDirectory(dir);
   const index = readFileSync(join(dir, "index.html"), "utf8");
   const scripts = [...index.matchAll(/(?:src|href)=["']\.?\/?(assets\/[a-zA-Z0-9_.-]+)["']/g)].map(
@@ -80,6 +80,7 @@ export function verifyBundle(dir) {
   let bridge = false;
   function visit(root, prefix) {
     for (const file of readdirSync(root).sort()) {
+      if (installed && !prefix && file === marker) continue;
       const name = join(root, file);
       const stat = lstatSync(name);
       if (stat.isSymbolicLink()) throw Error("Unexpected link in frontend.");
@@ -168,7 +169,10 @@ export function publish({
     if (exists) renameSync(live, backup);
     try {
       renameSync(stage, live);
+      if (verifyBundle(live, { installed: true }) !== hash || installedVersion(live)?.hash !== hash)
+        throw Error("Installed frontend failed verification.");
     } catch (error) {
+      if (!existsSync(stage) && existsSync(live)) renameSync(live, stage);
       if (exists) renameSync(backup, live);
       throw error;
     }

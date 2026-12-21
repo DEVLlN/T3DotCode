@@ -7,7 +7,7 @@
 ## Set up
 
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
-2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/archive/refs/heads/main.zip) and extract the ZIP. Review the source before running it.
+2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) and extract the ZIP. Review the source before running it.
 3. On **macOS**, open **T3DotCode.command**. On **Windows**, open **T3DotCode.cmd**. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
 4. Wait for **Ready for T3 Code**. If you want automatic compatibility builds, say yes to the optional update helper. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
@@ -17,6 +17,14 @@
 ### What the setup does
 
 The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windows `%USERPROFILE%\.t3dotcode`). Rerunning setup reuses a completed matching build. It never replaces T3 files or changes T3's frontend preference on your behalf.
+
+### T3DotCode updates
+
+Starting with v1.0.0, the desktop sidebar checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. Only newer stable releases show an **Update** badge. Open it to read what changed, download the release or choose **Remind me later**. For a manual check, open **Dot → … → Check for T3DotCode updates**.
+
+Extract the ZIP and run the launcher for your platform. Choose the same installed T3 app. If T3 is running, accept **Update and restart**, save your work and quit T3 normally. Leave the launcher open. It checks the replacement, keeps a backup and reopens the app. If T3 was closed, open it yourself after setup finishes. A failed installation restores the previous folder. If the new interface loads incorrectly, use **View → Restore Bundled Frontend**.
+
+Already using an older build? Install the [latest ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) once to get notifications. If you enabled the optional compatibility helper, follow the helper instructions below to refresh its saved copy.
 
 ### Keeping Dot through T3 updates
 

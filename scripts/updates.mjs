@@ -126,6 +126,7 @@ export function publish({
   running = isRunning,
   inspect = inspectApp,
   adoptHash,
+  beforeSwitch,
 }) {
   const parent = dirname(live),
     key = installKey(app.path);
@@ -152,7 +153,7 @@ export function publish({
         existsSync(join(live, "index.html"))
       )
         return { live, state: "current" };
-      if (running(app)) return { live, state: "pending" };
+      if (!beforeSwitch && running(app)) return { live, state: "pending" };
     }
     const hash = verifyBundle(target);
     copyTree(target, stage);
@@ -162,6 +163,12 @@ export function publish({
       JSON.stringify({ version: app.version, install: key, build: basename(target), hash }),
       { flag: "wx", mode: 0o600 },
     );
+    if (exists && beforeSwitch) {
+      const current = inspect(app.path);
+      if (!current.supported || current.version !== app.version)
+        throw Error("T3 changed. Run setup again.");
+      beforeSwitch();
+    }
     const now = inspect(app.path);
     if (!now.supported || now.version !== app.version)
       throw Error("T3 changed during the build. Retry after its update finishes.");

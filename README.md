@@ -9,7 +9,7 @@
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
 2. [Download T3DotCode](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) and extract the ZIP. Review the source before running it.
 3. On **macOS**, open **T3DotCode.command**. On **Windows**, open **T3DotCode.cmd**. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
-4. Wait for **Ready for T3 Code**. If you want automatic compatibility builds, say yes to the optional update helper. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
+4. Wait for **Ready for T3 Code**. For one-click add-on updates, say yes to **Enable Update and Restart** when prompted. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
 
 **Trust matters.** A custom frontend runs with your T3 permissions, including access to conversations, connected environments and command execution. Keep the generated folder private. Only select a build you trust. See [T3’s custom frontend guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md).
@@ -20,11 +20,15 @@ The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windo
 
 ### T3DotCode updates
 
-Starting with v1.0.0, the desktop sidebar checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. Only newer stable releases show an **Update** badge. Open it to read what changed, download the release or choose **Remind me later**. For a manual check, open **Dot → … → Check for T3DotCode updates**.
+Open **Dot → … → Check for T3DotCode updates** to see your installed version. The sidebar also checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. An **Update** badge beside Dot indicates a newer stable version.
 
-Extract the ZIP and run the launcher for your platform. Choose the same installed T3 app. If T3 is running, accept **Update and restart**, save your work and quit T3 normally. Leave the launcher open. It checks the replacement, keeps a backup and reopens the app. If T3 was closed, open it yourself after setup finishes. A failed installation restores the previous folder. If the new interface loads incorrectly, use **View → Restore Bundled Frontend**.
+**Coming from v1.0.0 or earlier?** [Download the ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) once, extract it and run T3DotCode.command on macOS or T3DotCode.cmd on Windows. Select your existing app. Save your work, accept the restart prompt and answer yes to **Enable Update and Restart** in the launcher. If you previously enabled compatibility checks, run `--unfollow` first as described below.
 
-Already using an older build? Install the [latest ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) once to get notifications. If you enabled the optional compatibility helper, follow the helper instructions below to refresh its saved copy.
+**For the next release**, save your work and click **Update → Update and Restart**. Leave T3 open while the new interface builds. When it’s ready, the helper requests a normal quit, switches the files and reopens T3. No countdown or manual relaunch is needed. If T3 stays open, the switch stops. A failed file check restores the previous folder. If the interface loads incorrectly, choose **View → Restore Bundled Frontend**.
+
+The optional helper runs under your account on localhost for the selected app. It uses a macOS LaunchAgent or a limited interactive Windows scheduled task. A click authorizes it to download the latest stable T3DotCode package, verify its SHA-256 digest against GitHub and run its build scripts with your permissions. Enable it only if you trust the release publisher. Without it, choose **Download update** and use the launcher. If T3 itself changes version, rerun setup for that version.
+
+To disable it, run `./T3DotCode.command --disable-restart "/Applications/T3 Code.app"` or `T3DotCode.cmd --disable-restart "C:\Apps\T3 Code"` with your actual installation path. Use `--enable-restart` to turn it back on. Choose either this helper or the compatibility checks below for each installation.
 
 ### Keeping Dot through T3 updates
 
@@ -108,3 +112,13 @@ For manual selection, pass a quoted path to the launcher, or use `--version 0.1.
 Run `node --test tests/installed.test.mjs` for installer tests. With Electron installed, run `electron tests/session.cjs` to exercise a simulated login, avatar, send and reconnect in a temporary profile. No live account is needed. The browser tests in `web/` run inside the matching T3 web workspace after applying `scripts/overlay.mjs` with its exported `overlay(root, version)` function. Run `vp test run --project browser --maxWorkers=1 src/components/Dot*.browser.test.tsx` in `apps/web` with Playwright Chromium installed.
 
 Based on [T3 Code](https://github.com/pingdotgg/t3code). See [LICENSE](LICENSE) for the MIT terms.
+
+
+### Publishing a release
+
+Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leading v. After desktop checks pass, attach both archives from the same release commit to the matching GitHub tag before publishing it as stable.
+
+```sh
+git archive --format=zip --prefix=T3DotCode/ -o T3DotCode.zip HEAD
+git archive --format=tar.gz --prefix=T3DotCode/ -o T3DotCode.tar.gz HEAD
+```

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   createReadStream,
   createWriteStream,
@@ -13,7 +13,8 @@ import {
   writeFileSync,
   renameSync,
 } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
+import { activate } from "./restart.mjs";
+import { configureRestart } from "./restart-service.mjs";
 import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
 import { basename, join, dirname, resolve, delimiter } from "node:path";
@@ -90,7 +91,9 @@ function fingerprint() {
 }
 
 async function choose() {
-  const input = ["--follow", "--unfollow"].includes(process.argv[2])
+  const input = ["--follow", "--unfollow", "--enable-restart", "--disable-restart"].includes(
+    process.argv[2],
+  )
     ? process.argv[3]
     : process.argv[2];
   if (input === "--list") {
@@ -178,6 +181,10 @@ async function setup() {
   const command = process.argv[2];
   const refresh = command === "--refresh";
   const config = refresh ? JSON.parse(readFileSync(join(kit, "follow.json"), "utf8")) : null;
+  if (command === "--disable-restart" && process.argv[3]) {
+    const path = resolve(process.argv[3]);
+    return configureRestart(base, { path: /\.exe$/i.test(path) ? dirname(path) : path }, false);
+  }
   if (command === "--unfollow" && process.argv[3]) {
     // Removal remains available if the host was uninstalled.
     let path = resolve(process.argv[3]);
@@ -187,11 +194,17 @@ async function setup() {
   const choice = refresh ? inspectApp(config.path) : await choose();
   if (!choice) return;
   const app = typeof choice === "string" ? null : choice;
-  if (!app && ["--follow", "--unfollow"].includes(command))
+  if (!app && ["--follow", "--unfollow", "--enable-restart", "--disable-restart"].includes(command))
     throw Error("Choose an installed application to track.");
   if (app && !app.supported)
     throw Error("T3 is missing custom frontend support. The last working build was kept.");
+  if (command === "--disable-restart") return configureRestart(base, app, false);
   if (command === "--unfollow") return manage(base, app, false);
+  if (
+    command === "--follow" &&
+    existsSync(join(base, "restart", installKey(app.path), "config.json"))
+  )
+    throw Error("Disable Update and Restart before switching to --follow.");
   const version = app ? app.version : choice;
   const live = app ? config?.live || installFolder(base, app) : null;
   if (refresh) {
@@ -276,6 +289,11 @@ async function setup() {
       console.log("Building the interface for T3 Code", version);
       const dist = build(temp, version);
       writeFileSync(join(dist, ".upstream"), release.commit);
+      const versionMatch = readFileSync(join(kit, "web/DotUpdates.tsx"), "utf8").match(
+        /export const dotVersion = "(\d+\.\d+\.\d+)";/,
+      );
+      if (!versionMatch) throw Error("Missing T3DotCode version");
+      writeFileSync(join(dist, ".dot-version"), "v" + versionMatch[1]);
       renameSync(dist, target);
     } finally {
       rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
@@ -283,28 +301,29 @@ async function setup() {
   }
   if (readFileSync(join(target, ".upstream"), "utf8") !== release.commit)
     throw Error("Upstream commit mismatch.");
+  if (!app && process.argv[4] === "--print-target") return console.log(target);
   if (app) {
     const interactive = process.stdin.isTTY && !command;
-    let reopen = false;
+    let restart = false;
     const installed = interactive && installedVersion(live);
     if (installed && installed.build !== basename(target) && isRunning(app)) {
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = await prompt.question(
-          "Update and restart " + app.path + " after you quit it? [y/N] ",
+          "Save your work. Update and restart " + app.path + " now? [y/N] ",
         );
-        reopen = ["y", "yes"].includes(answer.trim().toLowerCase());
+        restart = ["y", "yes"].includes(answer.trim().toLowerCase());
       } finally {
         prompt.close();
       }
-      if (!reopen) {
+      if (!restart) {
         console.log("Update staged. Quit T3 and rerun setup to install it.");
         return;
       }
-      console.log("Save your work and quit T3 normally. Leave this window open.");
-      while (isRunning(app)) await delay(1500);
     }
-    const result = publish({ base, app, target, live, adoptHash: config?.adoptHash });
+    const result = restart
+      ? activate({ app, target, live })
+      : publish({ base, app, target, live, adoptHash: config?.adoptHash });
     target = result.live;
     record(result.state);
     if (result.backup) console.log("Previous build retained at", result.backup);
@@ -319,24 +338,28 @@ async function setup() {
       return;
     }
     if (refresh) return;
+    if (command === "--enable-restart") return configureRestart(base, app, true);
+    if (
+      interactive &&
+      !existsSync(join(base, "restart", installKey(app.path), "config.json")) &&
+      !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
+    ) {
+      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const answer = await prompt.question(
+          "Enable Update and Restart? Runs a per-user localhost helper at sign-in. Only installs GitHub releases you select. [y/N] ",
+        );
+        if (/^y(es)?$/i.test(answer.trim())) configureRestart(base, app, true);
+      } finally {
+        prompt.close();
+      }
+    }
     if (interactive && result.backup) {
       console.log("T3DotCode is ready at", target);
       if (existsSync(join(base, "helpers", installKey(app.path), "follow.json")))
-        console.log("Refresh the compatibility helper with --unfollow then --follow before T3 updates.");
-      if (reopen) {
-        if (!win) execFileSync("/usr/bin/open", [app.path]);
-        else {
-          const files = readdirSync(app.path).filter((name) =>
-            /^T3 Code(?: \((?:Beta|Nightly)\))?\.exe$/i.test(name),
-          );
-          if (files.length !== 1) return console.log("Reopen T3 manually.");
-          const child = spawn(join(app.path, files[0]), [], {
-            cwd: app.path, detached: true, stdio: "ignore",
-          });
-          child.once("error", () => console.error("Reopen T3 manually."));
-          child.unref();
-        }
-      }
+        console.log(
+          "Refresh the compatibility helper with --unfollow then --follow before T3 updates.",
+        );
       return;
     }
   }
@@ -349,7 +372,11 @@ async function setup() {
   if (process.stdin.isTTY && !process.argv[2]) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      if (app && !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))) {
+      if (
+        app &&
+        !existsSync(join(base, "restart", installKey(app.path), "config.json")) &&
+        !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
+      ) {
         console.log(
           "Optional per-user helper checks T3 every 10 minutes. It downloads and builds exact official release tags, including future untested versions. It switches only with T3 closed.",
         );

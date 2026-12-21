@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { publish, installedVersion, installFolder, isRunning } from "../scripts/updates.mjs";
 import { agent, taskArguments } from "../scripts/follow.mjs";
@@ -106,4 +114,86 @@ test("per-user launch definitions preserve spaces and reserve a limited interact
   assert.equal(args.at(-1), '"C:\\A B\\node.exe" "C:\\Foo Bar\\setup.mjs" --refresh');
   assert.ok(args.includes("LIMITED") && args.includes("/IT"));
   assert.throws(() => taskArguments("test", "%unsafe%", "script"), /Unsupported/);
+});
+
+test("restart prepares the whole replacement before quitting, then reopens the verified build", async (t) => {
+  const { activate } = await import("../scripts/restart.mjs");
+  const { args, make, app } = fixture(t);
+  const { live } = publish(args);
+  const target = make("upgrade");
+  let running = true;
+  const events = [];
+  const platform = {
+    isRunning: () => running,
+    inspect: () => app,
+    quitNormally() {
+      assert.equal(installedVersion(live).build, app.version);
+      events.push("quit");
+      return app.path;
+    },
+    waitForExit() {
+      running = false;
+    },
+    reopen(path) {
+      assert.equal(path, app.path);
+      events.push(installedVersion(live).build);
+    },
+  };
+  assert.throws(
+    () => activate({ app, target, live, connected: () => false }, platform),
+    /cancelled/,
+  );
+  assert.deepEqual(events, []);
+  // Simulate damage between staging and the final installed-file check.
+  assert.throws(
+    () =>
+      activate(
+        { app, target, live },
+        {
+          ...platform,
+          waitForExit() {
+            running = false;
+            const parent = dirname(live);
+            const pending = readdirSync(parent).find((name) => name.startsWith(".pending-"));
+            writeFileSync(join(parent, pending, "assets/entry.js"), "t3dotcode.connected damaged");
+          },
+        },
+      ),
+    /failed verification/,
+  );
+  assert.deepEqual(events, ["quit", app.version]);
+  events.length = 0;
+  running = true;
+  const result = activate({ app, target, live }, platform);
+  assert.deepEqual(events, ["quit", "upgrade"]);
+  assert.equal(installedVersion(result.backup).build, app.version);
+});
+
+test("restart refuses a foreign browser, unknown process and malformed version", async (t) => {
+  const { restartServer } = await import("../scripts/restart.mjs");
+  const { installKey } = await import("../scripts/updates.mjs");
+  const { app } = fixture(t);
+  let called = false;
+  const server = restartServer(
+    app.path,
+    async () => {
+      called = true;
+    },
+    () => false,
+  );
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const url = "http://127.0.0.1:" + server.address().port + "/" + installKey(app.path);
+  for (const [origin, tag, status] of [
+    ["https://example.org", "v1.2.0", 403],
+    ["t3code://app", "v1.2.0", 403],
+    ["t3code://app", "v1.2.0/other", 400],
+  ]) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { origin, "X-T3DotCode-Update": tag },
+    });
+    assert.equal(response.status, status);
+  }
+  assert.equal(called, false);
 });

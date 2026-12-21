@@ -1,0 +1,181 @@
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { inspectApp } from "./detect.mjs";
+import {
+  installKey,
+  installedVersion,
+  installFolder,
+  isRunning,
+  publish,
+  verifyBundle,
+} from "./updates.mjs";
+import { fromApp, quitNormally, waitForExit, reopen } from "./restart-platform.mjs";
+
+const repo = "DEVLlN/T3DotCode";
+const stable = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+const base = join(homedir(), ".t3dotcode");
+
+async function prepare(tag, app, temp) {
+  const metadata = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    signal: AbortSignal.timeout(20000),
+    redirect: "error",
+  });
+  if (!metadata.ok) throw Error("Release check failed");
+  const release = await metadata.json();
+  if (release.draft !== false || release.prerelease !== false || release.tag_name !== tag)
+    throw Error("Release changed");
+  const asset = release.assets.find((a) => a.name === "T3DotCode.tar.gz");
+  if (!asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest) || asset.size > 10_000_000)
+    throw Error("No verified release package");
+  const response = await fetch(
+    `https://github.com/${repo}/releases/download/${tag}/T3DotCode.tar.gz`,
+    { signal: AbortSignal.timeout(60000) },
+  );
+  if (!response.ok) throw Error("Download failed");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (
+    bytes.length !== asset.size ||
+    "sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest
+  )
+    throw Error("Release checksum mismatch");
+  const file = join(temp, "release.tgz");
+  writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
+  const npm = resolve(
+    dirname(process.execPath),
+    process.platform === "win32" ? "node_modules/npm" : "../lib/node_modules/npm",
+  );
+  const tar = createRequire(import.meta.url)(join(npm, "node_modules/tar"));
+  await tar.x({
+    file,
+    cwd: temp,
+    strip: 1,
+    strict: true,
+    filter: (name, entry) =>
+      entry.type === "File" &&
+      /^T3DotCode\/(scripts|web)\/[a-zA-Z0-9._/-]+$/.test(name) &&
+      !name.includes(".."),
+  });
+  const source = readFileSync(join(temp, "web/DotUpdates.tsx"), "utf8");
+  if (!source.includes('export const dotVersion = "' + tag.slice(1) + '";'))
+    throw Error("Mismatched release version");
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [join(temp, "scripts/setup.mjs"), "--version", app.version, "--print-target"],
+    { cwd: temp, windowsHide: true, maxBuffer: 8_000_000 },
+  );
+  const target = stdout.trim().split("\n").at(-1);
+  if (
+    dirname(target) !== join(base, "frontends") ||
+    !basename(target).startsWith(app.version + "-") ||
+    readFileSync(join(target, ".dot-version"), "utf8") !== tag
+  )
+    throw Error("Unexpected build output");
+  return target;
+}
+
+export function activate(
+  { app, target, live, connected = () => true },
+  platform = { quitNormally, waitForExit, isRunning, reopen },
+) {
+  let executable;
+  try {
+    return publish({
+      base,
+      app,
+      target,
+      live,
+      running: platform.isRunning,
+      inspect: platform.inspect,
+      beforeSwitch() {
+        if (!connected()) throw Error("Update cancelled");
+        executable = platform.quitNormally(app);
+        platform.waitForExit(app);
+      },
+    });
+  } finally {
+    // A rejected install restores the old folder. Never force a quit or launch a second copy.
+    if (executable && !platform.isRunning(app) && existsSync(join(live, "index.html")))
+      platform.reopen(executable);
+  }
+}
+
+async function update(path, tag, connected) {
+  const app = inspectApp(path);
+  const live = installFolder(base, app);
+  const old = installedVersion(live);
+  const previous = readFileSync(join(live, ".dot-version"), "utf8");
+  if (
+    !stable.test(previous) ||
+    tag.localeCompare(previous, "en", { numeric: true }) <= 0 ||
+    !app.supported ||
+    old?.install !== installKey(path) ||
+    old.version !== app.version ||
+    verifyBundle(live, { installed: true }) !== old.hash
+  )
+    throw Error("Installation changed");
+  const temp = mkdtempSync(join(base, "release-"));
+  try {
+    const target = await prepare(tag, app, temp);
+    if (
+      installedVersion(live)?.hash !== old.hash ||
+      verifyBundle(live, { installed: true }) !== old.hash
+    )
+      throw Error("Installation changed during build");
+    const result = activate({ app, target, live, connected });
+    if (result.state !== "installed") throw Error("Update was not applied");
+  } finally {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export function restartServer(path, perform = update, owns = fromApp) {
+  const key = installKey(path);
+  const port = 49152 + (parseInt(key.slice(0, 4), 16) % 16384);
+  const origin = "t3code://app";
+  let busy = false;
+  const server = createServer(async (req, res) => {
+    if (
+      req.headers.host !== "127.0.0.1:" + port ||
+      req.headers.origin !== origin ||
+      req.url !== "/" + key
+    )
+      return res.writeHead(403).end();
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Cache-Control", "no-store");
+    if (req.method === "OPTIONS") {
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+      res.setHeader("Access-Control-Allow-Headers", "X-T3DotCode-Update");
+      return res.writeHead(204).end();
+    }
+    if (req.method === "GET") return res.writeHead(200).end("T3DotCode");
+    const tag = req.headers["x-t3dotcode-update"];
+    if (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag))
+      return res.writeHead(400).end();
+    if (busy) return res.writeHead(409).end();
+    busy = true;
+    try {
+      if (!owns(req.socket, { path })) return res.writeHead(403).end();
+      await perform(path, tag, () => !res.destroyed);
+      res.writeHead(204).end();
+    } catch {
+      res.writeHead(500).end();
+    } finally {
+      busy = false;
+    }
+  });
+  return server.listen(port, "127.0.0.1");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const folder = dirname(import.meta.dirname);
+  const { path } = JSON.parse(readFileSync(join(folder, "config.json"), "utf8"));
+  if (installKey(path) !== basename(folder)) throw Error("Unexpected installation");
+  restartServer(path);
+}

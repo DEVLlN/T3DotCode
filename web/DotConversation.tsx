@@ -23,6 +23,10 @@ import {
   updateDotProfile,
   useDotIdentity,
   type DotProfile,
+  type DotChoice,
+  updateDotDirectory,
+  requestDot,
+  useRequestedDot,
 } from "./DotIdentity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -93,7 +97,6 @@ function DotTimestamp({ message }: { message: DotMessage }) {
   );
 }
 
-type DotChoice = { name: string; path: string };
 type DotFile = { name: string; type: string; data: string };
 async function encodeFile(file: File): Promise<DotFile> {
   const data = await new Promise<string>((resolve, reject) => {
@@ -115,7 +118,14 @@ type Snapshot = DotProfile & {
   controls?: boolean;
   uploads?: boolean;
 } & (
-    | { state: "ready"; room: string; dots?: DotChoice[]; dotKey?: string; messages: DotMessage[] }
+    | {
+        state: "ready";
+        room: string;
+        dots?: DotChoice[];
+        dotPath?: string;
+        dotKey?: string;
+        messages: DotMessage[];
+      }
     | {
         state:
           | "login"
@@ -151,7 +161,7 @@ declare global {
       read: (local?: boolean) => Promise<Snapshot>;
       view?: (
         action: "login" | "retry" | "close" | "prepare" | "hide",
-      ) => Promise<{ state: string }>;
+      ) => Promise<DotProfile & { state: string; dots?: DotChoice[]; dotPath?: string }>;
       computer?: (
         room: string,
         action: "frame" | "control" | "open" | "close",
@@ -351,11 +361,22 @@ export function DotConversation() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the desktop session startup timer and the visible transcript polling lifecycle.
   useEffect(() => {
     if (!visible && direct && bridge?.view && prepareOnStart.current) {
+      let cancelled = false;
       const prepare = setTimeout(() => {
         prepareOnStart.current = false;
-        void bridge.view?.("prepare").catch(() => {});
+        void bridge
+          .view?.("prepare")
+          .then((value) => {
+            if (cancelled || !bridge.switchDot || value.state !== "ready") return;
+            updateDotProfile(value);
+            updateDotDirectory(value);
+          })
+          .catch(() => {});
       }, 1500);
-      return () => clearTimeout(prepare);
+      return () => {
+        cancelled = true;
+        clearTimeout(prepare);
+      };
     }
     prepareOnStart.current = false;
     if (!visible || !bridge || reconnecting) return;
@@ -373,8 +394,14 @@ export function DotConversation() {
         timer = setTimeout(refresh, 300);
         return;
       }
-      if (value.state === "ready") updateDotProfile(value);
-      else if (value.state === "login" || value.state === "google") clearDotProfile();
+      if (value.state === "ready") {
+        updateDotProfile(value);
+        updateDotDirectory(bridge?.switchDot ? value : undefined);
+      } else if (value.state !== "loading") {
+        requestDot(null);
+        updateDotDirectory();
+        if (value.state === "login" || value.state === "google") clearDotProfile();
+      }
       // Only a live computer-use indicator can raise the player. A dismissal
       // lasts through repeated reads of the same activity.
       if (direct && value.state === "ready" && !value.refreshing && !sending) {
@@ -620,7 +647,6 @@ export function DotConversation() {
       setDraft(text);
     },
   );
-  if (!visible) return null;
   const ready = snapshot.state === "ready" && !snapshot.refreshing;
   const activity = ready && !snapshot.calling ? snapshot.activity : null;
   const activityText = activity?.kind === "typing" ? gt`Typing` : activity?.label || gt`Working`;
@@ -655,6 +681,20 @@ export function DotConversation() {
     } else setNotice(gt`Couldn’t switch Dots. Check ChatGPT for an unfinished draft.`);
     setReconnecting(false);
   }
+  const requested = useRequestedDot();
+  const openRequested = useEffectEvent((choice: DotChoice) => {
+    requestDot(null);
+    if (snapshot.state !== "ready" || snapshot.dotPath === choice.path) return;
+    if (!snapshot.dots?.some((dot) => dot.path === choice.path && dot.name === choice.name)) {
+      setNotice(gt`This Dot is no longer available. Choose another Dot.`);
+      return;
+    }
+    void chooseDot(choice);
+  });
+  useEffect(() => {
+    if (visible && ready && requested && !reconnecting) openRequested(requested);
+  }, [visible, ready, requested, reconnecting]);
+  if (!visible) return null;
   const targetKey = snapshot.state === "ready" ? (snapshot.dotKey ?? room) : room;
   const computerOpen = !!room && direct && computerRoom === room;
   const savedDraft =
@@ -947,6 +987,7 @@ export function DotConversation() {
                 );
               }
               setComputerRoom(null);
+              requestDot(null);
               setOpened(false);
               if (full) void back();
             }}

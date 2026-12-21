@@ -73,3 +73,31 @@ export function DotIcon({ className }: { className: string }) {
     />
   );
 }
+
+// Only live ChatGPT navigation can supply switch destinations. Pins are preferences.
+export type DotChoice = { name: string; path: string };
+let directory: DotChoice[] = [];
+export function updateDotDirectory(value?: {
+  name?: string;
+  dotPath?: string;
+  dots?: DotChoice[];
+}) {
+  const next =
+    value?.dotPath && value.name && value.dots?.length
+      ? [{ name: value.name, path: value.dotPath }, ...value.dots]
+      : [];
+  if (JSON.stringify(next) === JSON.stringify(directory)) return;
+  directory = next;
+  for (const notify of listeners) notify();
+}
+export function useDotDirectory() {
+  return useSyncExternalStore(subscribe, () => directory);
+}
+let requested: DotChoice | null = null;
+export function requestDot(choice: DotChoice | null) {
+  requested = choice;
+  for (const notify of listeners) notify();
+}
+export function useRequestedDot() {
+  return useSyncExternalStore(subscribe, () => requested);
+}

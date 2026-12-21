@@ -59,7 +59,9 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 
 ## Let Dot manage a T3 environment
 
-Select your Dot’s name in the chat header to switch Dots. If yours isn’t listed, select **Choose in ChatGPT**, switch there and close the ChatGPT view. Finish your draft or remove attachments before switching.
+When ChatGPT lists multiple Dots, open the arrow to the left of your Dot in the sidebar. Select a name to switch, use the pin beside each name to keep it visible, or choose **Pin all**. With no pins the sidebar follows the active Dot. Pins are saved on this device.
+
+You can also select your Dot’s name in the chat header to switch Dots. If yours isn’t listed, select **Choose in ChatGPT**, switch there and close the ChatGPT view. Finish your draft or remove attachments before switching.
 
 Select **Connect T3** and choose a machine. If you see **Copy URL and open ChatGPT**, start at step 2. If you already connected the server, skip to step 6.
 

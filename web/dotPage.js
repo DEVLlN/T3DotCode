@@ -5,6 +5,10 @@ async function dotDocument(action, expected) {
   // Only offer destinations exposed by ChatGPT navigation. Never collect
   // message links, account menus, or arbitrary query strings from the page.
   function choices() {
+    let dotPath =
+      /^\/dots(?:\/[\w-]+){0,2}(?:\?(?:dot|dot_id|dotId)=[\w-]+)?$/.test(room) && room.length <= 240
+        ? room
+        : "";
     const dots = new Map();
     for (const link of document.querySelectorAll(
       'nav a[href],aside a[href],[role="navigation"] a[href],a[data-dot-id][href],[data-testid="dot-switcher"] a[href]',
@@ -32,18 +36,17 @@ async function dotDocument(action, expected) {
         link.innerText.split("\n")[0] ||
         link.getAttribute("aria-label")
       )?.trim();
-      if (
-        !name ||
-        name.length > 64 ||
-        path.length > 240 ||
-        path === room ||
-        link.getAttribute("aria-current") === "page"
-      )
+      if (!name || name.length > 64 || path.length > 240) continue;
+      if (link.getAttribute("aria-current") === "page") {
+        dotPath = path;
         continue;
+      }
+      if (path === room) continue;
       dots.set(path, { name, path });
       if (dots.size >= 50) break;
     }
-    return [...dots.values()];
+    dots.delete(dotPath);
+    return { dotPath, dots: [...dots.values()] };
   }
   const activeIdentity = () => {
     const profile = document.querySelector(
@@ -257,6 +260,11 @@ async function dotDocument(action, expected) {
         '[data-testid="login-button"],a[href*="/auth/login"],iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-form',
       ) || callButton(/^(?:log in|sign in|log in or sign up|continue with email)$/i);
     return { state: login ? "login" : "loading" };
+  }
+  if (action === "directory") {
+    const navigation = choices();
+    if (!navigation.dots.length) return { state: "loading" };
+    return { state: "ready", room, ...(await identity()), ...navigation };
   }
   if (action === "check") return { state: "ready", room };
   // Read identity only on the selected Dot, never on account/sign-in pages.
@@ -790,7 +798,9 @@ async function dotDocument(action, expected) {
     )
       return { state: "busy" };
     if (expected.path === null) return { state: "picker" };
-    const match = choices().find((dot) => dot.path === expected.path && dot.name === expected.name);
+    const match = choices().dots.find(
+      (dot) => dot.path === expected.path && dot.name === expected.name,
+    );
     return match ? { state: "switch", path: match.path } : { state: "busy" };
   }
   if (action === "focus") {
@@ -1490,7 +1500,7 @@ async function dotDocument(action, expected) {
     state: "ready",
     room,
     identity: selected,
-    dots: choices(),
+    ...choices(),
     messages,
     name,
     icon,

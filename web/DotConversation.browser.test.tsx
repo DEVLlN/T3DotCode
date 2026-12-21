@@ -1168,3 +1168,71 @@ it("blocks switching with an unfinished draft and routes the next message to the
     delete window.dotChat;
   }
 });
+
+it("shows the sidebar picker only for multiple Dots and opens pinned Dots without moving pins", async () => {
+  const dots = ["Luna", "Nova", "Sol"].map((name) => ({ name, path: "/dots/" + name }));
+  let active = dots[0]!;
+  let multiple = false;
+  const switchDot = vi.fn(async (_room: string, choice: typeof active | null) => {
+    active = choice!;
+    return true;
+  });
+  localStorage.removeItem("t3.dot.pins");
+  window.dotChat = {
+    view: async () => ({ state: "loading" }),
+    read: async () => ({
+      state: "ready",
+      room: active.path,
+      dotPath: active.path,
+      name: active.name,
+      dots: multiple ? dots.filter((dot) => dot !== active) : [],
+      messages: [{ id: "one", self: false, text: "Hello from " + active.name }],
+    }),
+    switchDot,
+    send: vi.fn(),
+  };
+  try {
+    await using screen = await render(
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <DotSidebar />
+        <DotConversation />
+      </SidebarProvider>,
+    );
+    await act(async () => {
+      await screen.router!.navigate({ href: "/dot" });
+    });
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    const click = (name: string) =>
+      userEvent.click(page.getByRole("button", { name, exact: true }));
+    await expect.element(screen.getByText("Hello from Luna")).toBeVisible();
+    await expect.element(button("Choose Dots")).not.toBeInTheDocument();
+    multiple = true;
+    await expect.element(button("Choose Dots")).toBeVisible();
+    await click("Choose Dots");
+    await click("Pin Nova");
+    await click("Pin Sol");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button("Luna")).not.toBeInTheDocument();
+    const composer = screen.getByRole("textbox", { name: "Message Dot" });
+    await composer.fill("Unsent");
+    await click("Nova");
+    await expect.element(composer).toHaveValue("Unsent");
+    expect(switchDot).not.toHaveBeenCalled();
+    await composer.fill("");
+    await click("Nova");
+    await expect.element(screen.getByText("Hello from Nova")).toBeVisible();
+    expect(switchDot).toHaveBeenCalledExactlyOnceWith("/dots/Luna", dots[1]);
+    await click("Choose Dots");
+    await click("Pin all");
+    await click("Unpin Sol");
+    await click("Unpin Luna");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button("Nova")).toBeVisible();
+    await expect.element(button("Sol")).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("t3.dot.pins")!)).toEqual(["/dots/Nova"]);
+  } finally {
+    localStorage.removeItem("t3.dot.pins");
+    delete window.dotChat;
+  }
+});

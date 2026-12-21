@@ -479,7 +479,8 @@ export function createDotBridge(preview, environmentId) {
         if (
           v.ready &&
           v.url === origin + d.path &&
-          (reuse || (await execute(v, page, "check", { identity: d.last.identity }))?.state === "ready")
+          (reuse ||
+            (await execute(v, page, "check", { identity: d.last.identity }))?.state === "ready")
         ) {
           const result = await execute(v, history ? page : workspace, action, {
             ...args,
@@ -576,7 +577,18 @@ export function createDotBridge(preview, environmentId) {
         d.review = false;
         d.show(true);
       }
-      if (action === "prepare" && !d.last && !d.visible) park();
+      if (action === "prepare" && !d.last && !d.visible) {
+        park();
+        // During prewarm, read the signed-in navigation only, never the transcript.
+        for (let i = 0; i < 24 && primary === d && !d.visible && !d.last; i++) {
+          if (d.ready && isDot(d.url)) {
+            const list = await execute(d, page, "directory");
+            if (list?.name && list.dots?.length && origin + list.room === d.url) return list;
+            if (list?.state === "login") return list;
+          }
+          await wait(500);
+        }
+      }
       return loading;
     },
     async watchActivity(room) {

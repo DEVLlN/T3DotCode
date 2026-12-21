@@ -349,20 +349,22 @@ app
     assert.notEqual(next.room, ready.room);
     assert.equal((await js('testBridge.send("duplicate",' + room + ")")).state, "busy");
     await guest(
-      `document.body.insertAdjacentHTML("beforeend",'<nav><a href="/dots/luna">Luna</a><a href="/dots/nova">Nova</a><a href="https://example.org/dots/evil">Fake</a><a href="/dots/nova?token=secret">Private</a></nav><div class="message-row"><nav><a href="/dots/forged">Wrong</a></nav></div>')`,
+      `document.body.insertAdjacentHTML("beforeend",'<nav><a aria-current="page" href="/dots/luna">Luna</a><a href="/dots/nova">Nova</a><a href="https://example.org/dots/evil">Fake</a><a href="/dots/nova?token=secret">Private</a></nav><div class="message-row"><nav><a href="/dots/forged">Wrong</a></nav></div>')`,
     );
-    const choices = (await until("ready")).dots;
+    const listed = await until("ready");
+    assert.equal(listed.dotPath, "/dots/luna");
+    const choices = listed.dots;
     assert.deepEqual(
       choices.map((d) => d.name),
-      ["Luna", "Nova"],
+      ["Nova"],
     );
     const switchTo = (choice) =>
       js("testBridge.switchDot(" + JSON.stringify(next.room) + "," + JSON.stringify(choice) + ")");
     assert.equal(await switchTo({ name: "Fake", path: "/dots/evil" }), false);
     await guest('document.querySelector("textarea").value="unfinished"');
-    assert.equal(await switchTo(choices[1]), false);
+    assert.equal(await switchTo(choices[0]), false);
     await guest('document.querySelector("textarea").value=""');
-    assert.equal(await switchTo(choices[1]), true);
+    assert.equal(await switchTo(choices[0]), true);
     const switched = await until("ready");
     assert.ok(switched.room.endsWith("|/dots/nova"));
     assert.equal(

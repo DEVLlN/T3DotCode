@@ -65,6 +65,10 @@ function createGuest(config, src, title, onClose) {
   if (config.preloadUrl) guest.setAttribute("preload", config.preloadUrl);
   guest.addEventListener("did-start-navigation", (e) => {
     if (e.isMainFrame && !e.isInPlace) {
+      if (instance.calling) {
+        guest.setAudioMuted(true);
+        instance.calling = instance.sawCall = false;
+      }
       instance.artwork = undefined;
       instance.artworkCheck = undefined;
       instance.ready = false;
@@ -76,6 +80,10 @@ function createGuest(config, src, title, onClose) {
   });
   function update() {
     const url = guest.getURL();
+    if (instance.calling && url !== instance.url) {
+      guest.setAudioMuted(true);
+      instance.calling = instance.sawCall = false;
+    }
     instance.url = url;
     const host = URL.parse(url)?.origin;
     label.textContent =
@@ -271,6 +279,10 @@ export function createDotBridge(preview, environmentId) {
     }
     if (origin + result.room !== d.url) return pending;
     if (d.last && (d.path !== result.room || d.last.identity !== result.identity)) {
+      if (d.calling) {
+        dispose();
+        return loading;
+      }
       d.key = crypto.randomUUID() + "|";
       d.artwork = d.artworkCheck = undefined;
 
@@ -291,8 +303,9 @@ export function createDotBridge(preview, environmentId) {
     }
     d.path = result.room;
     d.started = Date.now();
-    if (d.calling && result.callActive) d.sawCall = true;
+    if (d.calling && result.callActive && !d.sawCall) d.sawCall = Date.now();
     if (d.calling && d.sawCall && !result.callActive) {
+      d.guest.setAudioMuted(true);
       d.sawCall = false;
       d.calling = false;
       if (d.review) {
@@ -327,6 +340,8 @@ export function createDotBridge(preview, environmentId) {
       dotKey,
       room: d.key + d.path,
       calling: !!d.calling,
+      callStarted: d.sawCall || undefined,
+      speakerMuted: d.calling && d.guest.isAudioMuted(),
       reviewingDraft: !!d.review,
     };
     // Give the header two reads to paint. If it still has no artwork, try
@@ -767,9 +782,19 @@ export function createDotBridge(preview, environmentId) {
         return { state: "opened" };
       }
       if (action === "computer") return openPanel(d);
+      if ((action === "silence" || action === "listen") && d.calling) {
+        d.guest.setAudioMuted(action === "silence");
+        return { state: d.guest.isAudioMuted() ? "muted" : "audible" };
+      }
       if (action === "call" && !d.calling) {
         const result = await execute(d, page, "call", { room: d.path, identity: d.last.identity });
+        if (d !== current(room)) return busy;
         d.calling = result?.state === "opened";
+        // T3 prepares every preview muted. Only the user-started call gets audio.
+        if (d.calling) {
+          d.guest.setAudioMuted(false);
+          return { state: "opened", speakerMuted: d.guest.isAudioMuted() };
+        }
         return result || unavailable;
       }
       return unavailable;

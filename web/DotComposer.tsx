@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { ArrowUp, LoaderCircle, Mic, Reply, Paperclip, Phone, PhoneOff, X } from "lucide-react";
+import { ArrowUp, LoaderCircle, Mic, Reply, Paperclip, Phone, X } from "lucide-react";
 import { useEffect, useRef, type RefObject } from "react";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
@@ -242,11 +242,6 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
             <Paperclip />
           </Button>
           <div className="flex-1" />
-          {calling && (
-            <span className="text-xs">
-              <T>In call</T>
-            </span>
-          )}
           {queued && (
             <span role="status" className="min-w-0 truncate text-xs">
               <T>Finishing dictation…</T>
@@ -282,16 +277,18 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
                 setRecording={props.setRecording}
               />
             )}
-          <Button
-            variant={calling ? "destructive" : "ghost"}
-            size="icon-sm-pill"
-            aria-label={calling ? gt`End call` : gt`Start call`}
-            title={calling ? gt`End call` : gt`Start call`}
-            disabled={!calling && (!ready || locked || speech?.blocksSubmission)}
-            onClick={() => props.control(calling ? "hangup" : "call")}
-          >
-            {calling ? <PhoneOff /> : <Phone />}
-          </Button>
+          {!calling && (
+            <Button
+              variant="ghost"
+              size="icon-sm-pill"
+              aria-label={gt`Start call`}
+              title={gt`Start call`}
+              disabled={!ready || locked || speech?.blocksSubmission}
+              onClick={() => props.control("call")}
+            >
+              <Phone />
+            </Button>
+          )}
           <Button
             size="icon-sm-pill"
             className="size-8 sm:size-8"

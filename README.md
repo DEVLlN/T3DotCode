@@ -86,7 +86,7 @@ Use **Manage access** to review or revoke a connection on the selected machine. 
 
 The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to ten files totaling 25 MB, subject to ChatGPT limits. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
 
-Hold the waveform button to record a voice message with microphone permission. Release to attach it and press Send after review. Escape cancels and recording stops after two minutes. ChatGPT must support audio file uploads. The phone button starts a live call where available.
+Hold the waveform button to record a voice message with microphone permission. Release to attach it and press Send after review. Escape cancels and recording stops after two minutes. ChatGPT must support audio file uploads. The phone button starts a live call where available. The bar above the conversation shows call status and elapsed time. Use the speaker button to mute playback, the sliders to open ChatGPT’s call controls, or the red phone to hang up.
 
 Replies update as ChatGPT renders them. **Latest messages** returns to the bottom without moving you while you read older messages. Reactions appear immediately and revert if unconfirmed. A submission indicator shows that the composer accepted a message. Read receipts come from ChatGPT.
 

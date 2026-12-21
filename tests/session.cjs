@@ -123,6 +123,21 @@ app
     let room = JSON.stringify(ready.room);
     const guest = (code) =>
       js('document.querySelector("webview").executeJavaScript(' + JSON.stringify(code) + ")");
+    // T3 starts preview webviews muted. Only a call should open this speaker.
+    const speaker = () => js('document.querySelector("webview").isAudioMuted()');
+    await js('document.querySelector("webview").setAudioMuted(true)');
+    await guest(`const phone = document.createElement("button"); phone.textContent="Start call";
+      phone.onclick=()=>phone.textContent="End call"; document.body.append(phone); true`);
+    assert.equal((await js('testBridge.control("call",' + room + ")")).state, "opened");
+    assert.equal(await speaker(), false);
+    assert.ok((await until("ready")).callStarted);
+    await js('testBridge.control("silence",' + room + ")");
+    assert.equal(await speaker(), true);
+    await js('testBridge.control("listen",' + room + ")");
+    assert.equal(await speaker(), false);
+    await guest("phone.remove()");
+    assert.equal((await until("ready")).calling, false);
+    assert.equal(await speaker(), true);
     // Simulate a rich editor enabling Send asynchronously, without typing activity.
     await guest(`document.querySelector('[aria-label="Send"]').disabled = true`);
     await js(

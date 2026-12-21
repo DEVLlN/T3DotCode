@@ -32,6 +32,11 @@ import {
 } from "./DotIdentity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  Phone,
+  PhoneOff,
+  Volume2,
+  VolumeX,
+  SlidersHorizontal,
   Network,
   ChevronDown,
   Maximize2,
@@ -67,6 +72,20 @@ function startsGroup(message: DotMessage, previous?: DotMessage) {
   return (
     !previous?.createdAt ||
     Date.parse(message.createdAt) - Date.parse(previous.createdAt) > 30 * 60_000
+  );
+}
+
+function CallDuration({ start }: { start: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - start) / 1000));
+  return (
+    <span className="tabular-nums text-muted-foreground">
+      {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
+    </span>
   );
 }
 
@@ -115,6 +134,8 @@ type Snapshot = DotProfile & {
   hasDraft?: boolean;
   reviewingDraft?: boolean;
   calling?: boolean;
+  speakerMuted?: boolean;
+  callStarted?: number;
   saveFailed?: boolean;
   chrome?: boolean;
   controls?: boolean;
@@ -172,9 +193,17 @@ declare global {
         { state: "preview"; src: string } | { state: "interactive" | "paused" | "viewer" } | null
       >;
       control?: (
-        action: "hangup" | "call" | "attach" | "dictate" | "computer" | "draft",
+        action:
+          | "silence"
+          | "listen"
+          | "hangup"
+          | "call"
+          | "attach"
+          | "dictate"
+          | "computer"
+          | "draft",
         room: string,
-      ) => Promise<{ state: string }>;
+      ) => Promise<{ state: string; speakerMuted?: boolean }>;
       react?: (room: string, id: string, emoji: string, remove: boolean) => Promise<boolean>;
       passwords?: (room: string, id: string, action: "settings" | "connect") => Promise<boolean>;
       transcript?: (room: string, id: string, index: number) => Promise<boolean>;
@@ -532,15 +561,29 @@ export function DotConversation() {
     });
   }, [visible]);
 
-  async function control(action: "attach" | "call" | "dictate" | "hangup") {
+  async function control(action: "silence" | "listen" | "attach" | "call" | "dictate" | "hangup") {
     if (!bridge || snapshot.state !== "ready" || connecting || sending || recording) return;
     if (direct && bridge.control) {
       setConnecting(true);
       connectionRevision.current++;
       try {
         const result = await bridge.control(action, snapshot.room);
-        if (result.state === "opened" || result.state === "ended") {
-          setSnapshot({ ...snapshot, calling: result.state === "opened" });
+        if (action === "listen" || action === "silence") {
+          const muted = result.state === "muted";
+          if (muted || result.state === "audible")
+            setSnapshot({ ...snapshot, speakerMuted: muted });
+          setNotice(
+            result.state === (action === "silence" ? "muted" : "audible")
+              ? ""
+              : gt`Couldn’t change speaker audio. Open call controls to check the output.`,
+          );
+        } else if (result.state === "opened" || result.state === "ended") {
+          setSnapshot({
+            ...snapshot,
+            calling: result.state === "opened",
+            callStarted: undefined,
+            speakerMuted: result.speakerMuted,
+          });
           setNotice("");
         } else setNotice(gt`The voice call couldn’t start. Check microphone access and try again.`);
       } catch {
@@ -1078,6 +1121,55 @@ export function DotConversation() {
           </Button>
         </div>
       </WorkspacePageHeader>
+      {snapshot.state === "ready" && snapshot.calling && (
+        <div
+          role="group"
+          aria-label={gt`Voice call`}
+          className="flex shrink-0 items-center gap-1 border-b border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm"
+        >
+          <Phone className="mr-1 size-4 shrink-0 text-emerald-500" />
+          <span role="status" className="truncate font-medium">
+            {snapshot.refreshing
+              ? gt`Reconnecting…`
+              : snapshot.callStarted
+                ? gt`In call`
+                : gt`Connecting…`}
+          </span>
+          {snapshot.callStarted && <CallDuration start={snapshot.callStarted} />}
+          <div className="flex-1" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={connecting || !!snapshot.refreshing}
+            title={snapshot.speakerMuted ? gt`Unmute speaker` : gt`Mute speaker`}
+            aria-label={snapshot.speakerMuted ? gt`Unmute speaker` : gt`Mute speaker`}
+            onClick={() => void control(snapshot.speakerMuted ? "listen" : "silence")}
+          >
+            {snapshot.speakerMuted ? <VolumeX className="text-amber-500" /> : <Volume2 />}
+          </Button>
+          {bridge?.tools && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={gt`Show call controls`}
+              aria-label={gt`Show call controls`}
+              onClick={() => void bridge.tools?.(room, "callPanel")}
+            >
+              <SlidersHorizontal />
+            </Button>
+          )}
+          <Button
+            variant="destructive"
+            size="icon-sm-pill"
+            disabled={connecting}
+            title={gt`End call`}
+            aria-label={gt`End call`}
+            onClick={() => void control("hangup")}
+          >
+            <PhoneOff />
+          </Button>
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={feed}

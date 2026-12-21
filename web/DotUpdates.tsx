@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-export const dotVersion = "1.5.0";
+export const dotVersion = "1.5.1";
 const repo = "DEVLlN/T3DotCode";
 const day = 86_400_000;
 const reminder = "t3dotcode.remind";

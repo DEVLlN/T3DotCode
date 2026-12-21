@@ -3,6 +3,7 @@ import { DotApproval } from "./DotApproval";
 import type { PanelResult } from "./DotPanel";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, T } from "gt-react";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { observeResize } from "~/lib/observeResize";
 import {
@@ -156,12 +157,12 @@ declare global {
           before?: string;
         },
       ) => Promise<PanelResult | null>;
+      onLoginNavigation?: (refresh: () => void) => () => void;
       watchActivity?: (room: string) => Promise<boolean>;
       switchDot?: (room: string, choice: DotChoice | null) => Promise<boolean>;
       read: (local?: boolean) => Promise<Snapshot>;
-      view?: (
-        action: "login" | "retry" | "close" | "prepare" | "hide",
-      ) => Promise<DotProfile & { state: string; dots?: DotChoice[]; dotPath?: string }>;
+      prepare?: () => Promise<DotProfile & { state: string; dots?: DotChoice[]; dotPath?: string }>;
+      view?: (action: "login" | "retry" | "close" | "hide") => Promise<{ state: string }>;
       computer?: (
         room: string,
         action: "frame" | "control" | "open" | "close",
@@ -344,6 +345,7 @@ export function DotConversation() {
   });
 
   // Only prewarm sessions that have already connected on this device.
+  const primaryId = usePrimaryEnvironmentId();
   const prepareOnStart = useRef(true);
   const [reconnecting, setReconnecting] = useState(false);
   async function reconnect() {
@@ -360,19 +362,20 @@ export function DotConversation() {
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the desktop session startup timer and the visible transcript polling lifecycle.
   useEffect(() => {
-    if (!visible && direct && bridge?.view && prepareOnStart.current) {
+    if (!visible && direct && !primaryId && bridge?.prepare) return;
+    if (!visible && direct && bridge?.prepare && prepareOnStart.current) {
       let cancelled = false;
       const prepare = setTimeout(() => {
         prepareOnStart.current = false;
         void bridge
-          .view?.("prepare")
+          .prepare?.()
           .then((value) => {
             if (cancelled || !bridge.switchDot || value.state !== "ready") return;
             updateDotProfile(value);
             updateDotDirectory(value);
           })
           .catch(() => {});
-      }, 1500);
+      }, 0);
       return () => {
         cancelled = true;
         clearTimeout(prepare);
@@ -384,8 +387,11 @@ export function DotConversation() {
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     let readNumber = 0;
+    let unsubscribe: (() => void) | undefined;
     const started = performance.now();
     async function refresh() {
+      unsubscribe?.();
+      unsubscribe = undefined;
       const currentRead = ++readNumber;
       const revision = connectionRevision.current;
       const value = await bridge!.read(direct).catch(() => ({ state: "error" }) as const);
@@ -438,6 +444,12 @@ export function DotConversation() {
             : 1500
           : 2500;
       timer = setTimeout(refresh, delay);
+      if (value.state === "login" || value.state === "google") {
+        unsubscribe = bridge?.onLoginNavigation?.(() => {
+          clearTimeout(timer);
+          timer = setTimeout(refresh, 0);
+        });
+      }
       if (direct && value.state === "ready" && !value.calling && bridge?.watchActivity) {
         // Let the normal timer handle missing/expired observers. A stale
         // callback from before a route or account change cannot restart it.
@@ -460,9 +472,10 @@ export function DotConversation() {
     void refresh();
     return () => {
       active = false;
+      unsubscribe?.();
       clearTimeout(timer);
     };
-  }, [visible, bridge, direct, sending, reconnecting]);
+  }, [visible, bridge, direct, sending, reconnecting, primaryId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pin the DOM scroller to the newest message after layout or content changes.
   useEffect(() => {
@@ -566,7 +579,7 @@ export function DotConversation() {
     setNotice("");
     let encoded: DotFile[];
     try {
-      encoded = await Promise.all(files.map(encodeFile));
+      encoded = files.length ? await Promise.all(files.map(encodeFile)) : [];
     } catch {
       removePlaceholder();
       setNotice(gt`Couldn’t read these files. Select them again.`);

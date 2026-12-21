@@ -167,7 +167,10 @@ async function dotDocument(action, expected) {
   if (action === "watchActivity") {
     if (room !== expected.room) return false;
     const previous = JSON.stringify(expected.activity);
-    const changed = () => JSON.stringify(currentActivity()) !== previous;
+    const signal = ".typing-indicator,.message-row[data-message-id]";
+    const changed = () =>
+      JSON.stringify(currentActivity()) !== previous ||
+      allRows().at(-1)?.dataset.messageId !== expected.lastRow;
     if (changed()) return true;
     // Wake the regular read early. Never leave a permanent listener in
     // the page and never stream unrelated DOM changes back to T3.
@@ -184,9 +187,7 @@ async function dotDocument(action, expected) {
               ".typing-indicator",
             ) ||
             [...record.addedNodes, ...record.removedNodes].some(
-              (node) =>
-                node.nodeType === 1 &&
-                (node.matches(".typing-indicator") || node.querySelector(".typing-indicator")),
+              (node) => node.nodeType === 1 && (node.matches(signal) || node.querySelector(signal)),
             ),
         );
         if (relevant && changed()) finish(true);
@@ -248,6 +249,31 @@ async function dotDocument(action, expected) {
           (e) => e.getClientRects().length,
         ),
     );
+  // A hidden webview may throttle even short timers to a second. Observe the
+  // actual transition first. Poll only as a fallback for value-only changes.
+  async function waitForChange(root, ready, timeout) {
+    if (ready()) return true;
+    return new Promise((resolve) => {
+      const finish = (result) => {
+        observer.disconnect();
+        clearInterval(poll);
+        clearTimeout(deadline);
+        resolve(result);
+      };
+      const check = () => {
+        if (ready()) finish(true);
+      };
+      const observer = new MutationObserver(check);
+      observer.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      const poll = setInterval(check, 80);
+      const deadline = setTimeout(() => finish(false), timeout);
+    });
+  }
   let composer = composerNode();
   const currentEditor = () =>
     [...(composer?.querySelectorAll('textarea,[contenteditable="true"]') || [])].find(
@@ -255,11 +281,16 @@ async function dotDocument(action, expected) {
     );
   let editor = currentEditor();
   if (!(action === "file" && expected.ref) && (!editor || !editor.getClientRects().length)) {
-    const login =
+    const login = () =>
       document.querySelector(
         '[data-testid="login-button"],a[href*="/auth/login"],iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-form',
       ) || callButton(/^(?:log in|sign in|log in or sign up|continue with email)$/i);
-    return { state: login ? "login" : "loading" };
+    if (action === "read" && !login()) {
+      await waitForChange(document.documentElement, () => composerNode() || login(), 1000);
+      composer = composerNode();
+      editor = currentEditor();
+    }
+    if (!editor || !editor.getClientRects().length) return { state: login() ? "login" : "loading" };
   }
   if (action === "directory") {
     const navigation = choices();
@@ -766,25 +797,39 @@ async function dotDocument(action, expected) {
     );
   };
   if (action === "files" || action === "write") {
-    if (!sameRoom() || replyMarker() || composer.hasAttribute("data-activity-reply-topic"))
+    if (!sameRoom() || editor.disabled || editor.readOnly) return { state: "busy" };
+    if (stagedFiles() || draft() || replyMarker()) return { state: "draft" };
+    editor.focus();
+    if (
+      document.activeElement !== editor ||
+      !sameRoom() ||
+      replyMarker() ||
+      composer.hasAttribute("data-activity-reply-topic")
+    )
       return { state: "busy" };
     if (expected.replyId) {
       const reply = messageAction(findRow(expected.replyId), "reply");
       if (!reply || draft() || stagedFiles() || editor.disabled || editor.readOnly)
         return { state: "busy" };
       reply.click();
-      for (const end = Date.now() + 3200; Date.now() < end; ) {
-        await new Promise((r) => setTimeout(r, 50));
-        if (!sameRoom()) return { state: "busy" };
-        composer = composerNode();
-        editor = currentEditor();
-        if (!editor || editor.disabled || editor.readOnly || !replyMarker()) continue;
-        marker = replyMarker();
-        if (markerId() && markerId() !== expected.replyId) return { state: "busy" };
-        if (validReply() && !draft() && !stagedFiles()) break;
-        marker = null;
-      }
-      if (!marker || !validReply()) return { state: "busy" };
+      const found = await waitForChange(
+        document.documentElement,
+        () => {
+          if (!sameRoom()) return true;
+          composer = composerNode();
+          editor = currentEditor();
+          if (!editor || editor.disabled || editor.readOnly) return false;
+          marker = replyMarker();
+          return (
+            !!marker &&
+            ((markerId() && markerId() !== expected.replyId) ||
+              (validReply() && !draft() && !stagedFiles()))
+          );
+        },
+        3200,
+      );
+      if (!found || !sameRoom() || !editor || !marker || !validReply() || draft() || stagedFiles())
+        return { state: "busy" };
       editor.focus();
     }
   }
@@ -802,12 +847,6 @@ async function dotDocument(action, expected) {
       (dot) => dot.path === expected.path && dot.name === expected.name,
     );
     return match ? { state: "switch", path: match.path } : { state: "busy" };
-  }
-  if (action === "focus") {
-    if (room !== expected || editor.disabled || editor.readOnly) return { state: "busy" };
-    if (stagedFiles() || draft() || replyMarker()) return { state: "draft" };
-    editor.focus();
-    return { state: document.activeElement === editor ? "focused" : "busy" };
   }
   let uploadsReady;
   if (action === "files") {
@@ -852,18 +891,17 @@ async function dotDocument(action, expected) {
           chips.some((b) => b.getAttribute("aria-label")?.includes(f.name)),
       );
     };
-    for (let i = 0; i < 18; i++) {
-      await new Promise((r) => setTimeout(r, 250));
-      if (
-        !editor.isConnected ||
-        location.pathname + location.search + location.hash !== room ||
-        !composer.isConnected ||
-        draft()
-      )
-        return { state: "not-sent" };
-      if (matches() && i >= 2) break;
-    }
-    if (!matches()) return { state: "not-sent" };
+    // Keep the initial guard for optimistic chips. A single deadline avoids
+    // three consecutive throttled timers, then observe upload completion.
+    const validUpload = () =>
+      sameRoom() && editor.isConnected && composer.isConnected && validReply() && !draft();
+    const started = performance.now();
+    await waitForChange(
+      composer,
+      () => !validUpload() || (performance.now() - started >= 750 && matches()),
+      4500,
+    );
+    if (!validUpload() || !matches()) return { state: "not-sent" };
     editor.focus();
     uploadsReady = matches;
   }
@@ -882,10 +920,9 @@ async function dotDocument(action, expected) {
     // Rich editors can finish updating the draft and enabling Send on
     // different frames. Wait for both, then perform exactly one click.
     let button;
-    for (let i = 0; i < 40; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!stillHere()) return { state: "not-sent" };
-      if (draft() !== wanted || (uploadsReady ? !uploadsReady() : stagedFiles())) continue;
+    const prepared = () => {
+      if (!stillHere()) return true;
+      if (draft() !== wanted || (uploadsReady ? !uploadsReady() : stagedFiles())) return false;
       button = [...composer.querySelectorAll("button")].find(
         (b) =>
           !b.disabled &&
@@ -895,30 +932,25 @@ async function dotDocument(action, expected) {
             (b.getAttribute("aria-label") || b.title || b.innerText).trim(),
           ),
       );
-      if (button) break;
-    }
-    if (!button) return { state: "not-sent" };
+      return !!button;
+    };
+    const ready = await waitForChange(composer, prepared, 2000);
+    if (!ready || !stillHere() || !prepared() || !button) return { state: "not-sent" };
     button.click();
     // A click alone is not an acknowledgement. When the same ChatGPT
     // composer consumes the draft we can release the editor while the
     // actual message row is still animating. Never click a second time.
-    for (let i = 0; i < 12; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      if (
-        !editor.isConnected ||
-        !composer.isConnected ||
-        location.pathname + location.search + location.hash !== room
-      )
-        break;
-      if (!draft() && !stagedFiles() && !composer.querySelector('[role="alert"]'))
-        return { state: "accepted" };
-    }
+    const connected = () => sameRoom() && editor.isConnected && composer.isConnected;
+    const consumed = () => !draft() && !stagedFiles() && !composer.querySelector('[role="alert"]');
+    await waitForChange(composer, () => !connected() || consumed(), 600);
+    if (connected() && consumed()) return { state: "accepted" };
     return { state: "submitted" };
   }
-  const allRows = () =>
-    Array.from(document.querySelectorAll(".message-row[data-message-id]")).filter(
+  function allRows() {
+    return Array.from(document.querySelectorAll(".message-row[data-message-id]")).filter(
       (row) => !row.closest(".reply-chain-panel,.reply-chain-focus-panel"),
     );
+  }
   let rows = allRows();
   let cursor;
   // Older pages are read on a dedicated, disposable view. Keep the live
@@ -1502,6 +1534,7 @@ async function dotDocument(action, expected) {
     identity: selected,
     ...choices(),
     messages,
+    lastRow: rows.at(-1)?.dataset.messageId,
     name,
     icon,
     activity: currentActivity(),

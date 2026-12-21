@@ -50,6 +50,8 @@ The helper compares the staged assets with the completed build and rechecks the 
 
 ## ChatGPT sign-in and privacy
 
+After your first connection, T3DotCode starts loading Dot in the background when T3 opens. Closing the Dot panel keeps its browser session ready for up to ten minutes while idle.
+
 You need a ChatGPT account with access to Dot. T3's model-provider sign-in and the ChatGPT website use separate sessions. T3DotCode uses a persistent, sandboxed T3 browser profile. ChatGPT determines when its session expires. The add-on does not import Chrome cookies, read login form fields or store passwords.
 
 - If Google declines embedded sign-in, try email and your ChatGPT password if your account supports it. **Back** and **Return to Dot** let you recover without repeatedly opening new windows.

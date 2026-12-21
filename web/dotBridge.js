@@ -150,7 +150,7 @@ export function createDotBridge(preview, environmentId) {
     clearTimeout(idle);
     idle = setTimeout(() => {
       if (!sending) dispose();
-    }, 120000);
+    }, 600000);
   }
   async function start() {
     const id = environmentId();
@@ -210,7 +210,19 @@ export function createDotBridge(preview, environmentId) {
     const key = d.key;
     const pending = Date.now() - d.started > 18000 ? { state: "stalled" } : loading;
     if (d.error) return { state: "error" };
-    if (!d.ready) return pending;
+    if (!d.ready) {
+      // Resume the first read at DOM readiness, even between UI polls.
+      await new Promise((resolve) => {
+        function finish() {
+          clearTimeout(timer);
+          d.guest.removeEventListener("dom-ready", finish);
+          resolve();
+        }
+        const timer = setTimeout(finish, 1000);
+        d.guest.addEventListener("dom-ready", finish);
+      });
+      if (d !== primary || d.key !== key || d.picking || !d.ready) return pending;
+    }
     if (!isDot(d.url)) {
       d.session = undefined;
       if (d.last) {
@@ -569,7 +581,6 @@ export function createDotBridge(preview, environmentId) {
         dispose();
         return loading;
       }
-      if (action === "prepare" && localStorage.getItem(sessionFlag) !== "yes") return loading;
       if (action === "retry" && !sending && !primary?.calling) dispose();
       const d = await ensure();
       if (!d || d !== primary) return unavailable;
@@ -577,7 +588,12 @@ export function createDotBridge(preview, environmentId) {
         d.review = false;
         d.show(true);
       }
-      if (action === "prepare" && !d.last && !d.visible) {
+      return loading;
+    },
+    async prepare() {
+      if (localStorage.getItem(sessionFlag) !== "yes") return loading;
+      const d = await ensure();
+      if (d && d === primary && !d.last && !d.visible) {
         park();
         // During prewarm, read the signed-in navigation only, never the transcript.
         for (let i = 0; i < 24 && primary === d && !d.visible && !d.last; i++) {
@@ -591,12 +607,23 @@ export function createDotBridge(preview, environmentId) {
       }
       return loading;
     },
+    onLoginNavigation(refresh) {
+      const guest = primary?.guest;
+      if (!guest) return () => {};
+      guest.addEventListener("dom-ready", refresh);
+      guest.addEventListener("did-navigate-in-page", refresh);
+      return () => {
+        guest.removeEventListener("dom-ready", refresh);
+        guest.removeEventListener("did-navigate-in-page", refresh);
+      };
+    },
     async watchActivity(room) {
       const d = current(room);
       if (!d || d.calling) return false;
       d.watch ??= execute(d, page, "watchActivity", {
         room: d.path,
         activity: d.last.activity ?? null,
+        lastRow: d.last.lastRow,
       }).finally(() => {
         d.watch = undefined;
       });
@@ -620,10 +647,6 @@ export function createDotBridge(preview, environmentId) {
         return busy;
       sending = true;
       try {
-        const focus = await execute(d, page, "focus", d.path);
-        if (current(room) !== d) return busy;
-        if (focus?.state === "draft") return focus;
-        if (focus?.state !== "focused") return busy;
         return (
           (await execute(d, page, files.length ? "files" : "write", {
             room: d.path,

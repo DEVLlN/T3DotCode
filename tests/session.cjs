@@ -107,6 +107,8 @@ app
       }
       throw Error("Expected " + state + " but got " + snapshot?.state);
     }
+    await js("testBridge.prepare()");
+    assert.equal(await js('document.querySelectorAll("webview").length'), 0);
     await until("login");
     await js('testBridge.view("login")');
     assert.equal(await js('document.querySelector("section").inert'), false);
@@ -119,10 +121,26 @@ app
     assert.equal(ready.messages[0].text, "Hi there");
     assert.equal(await js('document.querySelector("section").inert'), true);
     let room = JSON.stringify(ready.room);
-    assert.equal((await js('testBridge.send("hello",' + room + ")")).state, "accepted");
-    assert.equal((await until("ready")).messages[1].text, "hello");
     const guest = (code) =>
       js('document.querySelector("webview").executeJavaScript(' + JSON.stringify(code) + ")");
+    // Simulate a rich editor enabling Send asynchronously, without typing activity.
+    await guest(`document.querySelector('[aria-label="Send"]').disabled = true`);
+    await js(
+      "window.wake = testBridge.watchActivity(" +
+        room +
+        '); window.pendingSend = testBridge.send("hello",' +
+        room +
+        "); true",
+    );
+    for (let i = 0; i < 50 && !(await guest('document.querySelector("textarea").value')); i++)
+      await delay(10);
+    assert.equal(await guest("window.sends || 0"), 0);
+    assert.equal((await js('testBridge.send("duplicate",' + room + ")")).state, "busy");
+    await guest(`document.querySelector('[aria-label="Send"]').disabled = false`);
+    assert.equal((await js("window.pendingSend")).state, "accepted");
+    assert.equal(await js("window.wake"), true);
+    assert.equal(await guest("window.sends"), 1);
+    assert.equal((await until("ready")).messages[1].text, "hello");
     const setFace = (html) =>
       guest(
         'document.querySelector("[data-testid=dot-profile-button]").innerHTML=' +
@@ -371,6 +389,28 @@ app
       (await js('testBridge.send("stale",' + JSON.stringify(next.room) + ")")).state,
       "busy",
     );
+    await guest(`
+      const form = document.querySelector('[data-role="composer"]');
+      const input = document.createElement("input");
+      input.type = "file";
+      form.append(input);
+      input.onchange = () => {
+        form.insertAdjacentHTML("beforeend", '<button aria-label="Remove sample.txt"></button><progress></progress>');
+      };
+      form.querySelector('[aria-label="Send"]').addEventListener("click", () => {
+        form.querySelector('[aria-label="Remove sample.txt"]').remove();
+      }); true`);
+    await js(
+      'window.upload = testBridge.send("attachment",' +
+        JSON.stringify(switched.room) +
+        ',false,[{name:"sample.txt",type:"text/plain",data:"YWJj"}]);true',
+    );
+    await delay(1050);
+    assert.equal(await guest('document.querySelector("input").files[0].name'), "sample.txt");
+    assert.equal(await guest("window.sends || 0"), 0);
+    await guest('document.querySelector("progress").remove()');
+    assert.equal((await js("window.upload")).state, "accepted");
+    assert.equal(await guest("window.sends"), 1);
     assert.equal(
       await js("testBridge.switchDot(" + JSON.stringify(switched.room) + ",null)"),
       true,

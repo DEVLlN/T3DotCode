@@ -596,19 +596,21 @@ diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/sr
    const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
    const open = gate.gate.kind === "open";
    // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
-@@ -139,6 +148,11 @@
+@@ -139,6 +148,13 @@
          ) : null}
        </WizardHeader>
        <WizardPanel>
 +        {forDot && choice === dotApp && step === 2 && open && (
-+          <p className="mb-4 text-sm text-muted-foreground">
-+            <T>Use the same ChatGPT account as your Dot. In Plugins, choose +, add a custom MCP server, paste the URL, select OAuth and install it. Start with read-only access. Keep approval codes out of chat.</T>
-+          </p>
++          <ol className="mb-4 list-decimal space-y-2 ps-5 text-sm">
++            <li><T>Open ChatGPT with your Dot’s account. Choose <strong>+ → Add custom MCP server</strong>.</T></li>
++            <li><T>Paste the copied URL, choose <strong>OAuth</strong>, then create and install the plugin.</T></li>
++            <li><T>Approve access in T3. Keep codes out of chat. Return here and select <strong>Done → Check access</strong>.</T></li>
++          </ol>
 +        )}
          {gate.gate.kind !== "open" ? (
            <GateScreen environment={environment} gate={gate} />
          ) : step === 0 ? (
-@@ -189,7 +203,7 @@
+@@ -189,7 +205,7 @@
                <T>Done</T>
              </Button>
            ) : (

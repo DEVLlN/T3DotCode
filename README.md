@@ -45,14 +45,14 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 
 ## Let Dot manage a T3 environment
 
-Open **Dot → … → T3 environments** and choose a machine. If you already connected T3 to ChatGPT, skip straight to **Check access**.
+Open Dot, select **Connect T3** in the chat header and choose a machine. If you already connected T3 to ChatGPT, skip straight to **Check access**.
 
 1. Select **Set up ChatGPT**. T3 opens its own sharing wizard with ChatGPT selected. Sign in to T3 Connect and enable the selected machine’s tunnel if prompted. This makes the server reachable through T3 Connect. Review any linked machines shown in the wizard.
 2. Select **Copy URL and open ChatGPT**. In the same ChatGPT account as your Dot, open **Plugins → + → Add custom MCP server**, paste the URL, select **OAuth**, then create and install the plugin. Allow it for your Dot if prompted. This requires a ChatGPT account that supports custom plugins in Dot.
 3. Approve access in T3. Start with **Read-only** to inspect projects, threads and preferences. Some servers ask you to choose a level before opening ChatGPT and give you a one-time code. Enter that only on T3’s approval page. Never send a code, password or access token to Dot.
-4. Back in **T3 environments**, click **Check access**. Review the draft and press **Send**. Check that Dot reports the expected machine. A ChatGPT session listed by name is only a hint. It cannot prove which account or Dot has access.
+4. Click **Done** to return to the same machine, then **Check access**. Review the draft and press **Send**. Check that Dot reports the expected machine. A ChatGPT session listed by name is only a hint. It cannot prove which account or Dot has access.
 
-**Ask your Dot** adds an editable request to the composer. Try **Review threads**, **Start a thread** or **Change a preference**. With text already in the composer, **Use my draft** adds the selected environment ID above your own request. These instructions guide Dot. T3 enforces permissions. Thread actions require more than read-only access, and some settings require full access, which can allow commands and file edits without further approval.
+Expand **Ask your Dot** to add an editable request to the composer. Try **Review threads**, **Start a thread** or **Change a preference**. With text already in the composer, **Use my draft** adds the selected environment ID above your own request. These instructions guide Dot. T3 enforces permissions. Thread actions require more than read-only access, and some settings require full access, which can allow commands and file edits without further approval.
 
 Use **Manage access** to review or revoke a connection on the selected machine. Use **Manage environments** to add or reconnect machines. Signing in to Dot alone grants no T3 permissions. The add-on never sends a setup request automatically.
 
@@ -76,7 +76,7 @@ Click your Dot’s avatar to see its profile, current status, contact shortcuts,
 
 **Run with Codex CLI** starts a separate scratch thread using T3’s enabled Codex provider on the displayed primary environment. Review the target and instructions. Start background task uses approval-required mode. The thread runs under T3 and does not require a ChatGPT desktop window. The CLI must remain installed. Review any T3 permissions in the new thread. A Dot computer request can also open this form. Launching a task leaves that request unchanged and keeps the result in T3.
 
-For Dot-managed work, choose **T3 environments → Use Codex CLI** to prepare a request for a specific machine. **Prefer Codex CLI** drafts a routing preference for future tasks. Review and send the draft. These options depend on the connected T3 plugin reaching the selected environment with permission to launch threads. If the server is unlinked, use the local task button or connect the right server. Codex's available tools and OS permissions determine whether it can control desktop apps. A ChatGPT computer-use permission only applies to its own connection.
+For Dot-managed work, choose **Connect T3 → Ask your Dot → Use Codex CLI** to prepare a request for a specific machine. **Prefer Codex CLI** drafts a routing preference for future tasks. Review and send the draft. These options depend on the connected T3 plugin reaching the selected environment with permission to launch threads. If the server is unlinked, use the local task button or connect the right server. Codex's available tools and OS permissions determine whether it can control desktop apps. A ChatGPT computer-use permission only applies to its own connection.
 
 A text draft without attachments can survive a window reload in session storage when the same conversation and reply target are still identifiable. If a reply cannot be prepared, the draft stays editable. **Use quoted text** converts it to a plain quote for review. Sending still requires your action.
 

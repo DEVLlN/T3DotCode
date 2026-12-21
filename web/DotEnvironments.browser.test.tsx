@@ -1,3 +1,4 @@
+import { RegistryContext } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -34,16 +35,19 @@ it("targets the selected server for setup and editable requests without sending 
   };
   try {
     await using screen = await render(
-      <SidebarProvider>
-        <style>{appCss}</style>
-        <DotSidebar />
-        <DotConversation />
-      </SidebarProvider>,
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SidebarProvider>
+          <style>{appCss}</style>
+          <DotSidebar />
+          <DotConversation />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
     );
     const open = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "Dot options" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "T3 environments" }));
-      await expect.element(page.getByRole("dialog", { name: "T3 environments" })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Connect T3" }));
+      await expect
+        .element(page.getByRole("dialog", { name: "Connect Dot to T3 Code" }))
+        .toBeVisible();
     };
     await userEvent.click(screen.getByRole("button", { name: "ChatGPT Dot", exact: true }));
     const box = screen.getByRole("textbox", { name: "Message Dot" });
@@ -51,10 +55,19 @@ it("targets the selected server for setup and editable requests without sending 
     await open();
     await userEvent.click(page.getByLabelText("T3 environment", { exact: true }));
     await userEvent.click(page.getByRole("option", { name: "Build server" }));
+    await userEvent.click(page.getByRole("button", { name: "Set up ChatGPT" }));
+    expect(appAtomRegistry.get(mcpAppDialogRequestAtom)).toEqual({
+      environmentId: "beta-456",
+      forDot: true,
+    });
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    closeUseInAnotherApp();
     await userEvent.click(page.getByRole("button", { name: "Check access" }));
     await expect.element(box).toHaveValue(environmentDraft("beta-456", "check", "")!);
     await box.fill("Review this project.");
     await open();
+    await expect.element(page.getByRole("button", { name: "Check access" })).toBeDisabled();
+    await userEvent.click(page.getByText("Ask your Dot"));
     await expect.element(page.getByRole("button", { name: "List projects" })).toBeDisabled();
     await userEvent.click(page.getByRole("button", { name: "Use my draft" }));
     await expect

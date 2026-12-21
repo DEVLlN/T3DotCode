@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthAccessReadScope,
   AuthOrchestrationOperateScope,
@@ -22,7 +23,7 @@ import { useNowSecond } from "../hooks/useNowSecond";
 import { authEnvironment } from "../state/auth";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import { openDotSetup } from "./mcp/useInAnotherAppDialogStore";
+import { mcpAppDialogRequestAtom, openDotSetup } from "./mcp/useInAnotherAppDialogStore";
 import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
 import { useAccessEnvironment } from "./settings/useAccessEnvironment";
 import { Button } from "./ui/button";
@@ -49,23 +50,16 @@ function Grants({ id }: { id: EnvironmentId }) {
     canRead ? authEnvironment.accessChanges({ environmentId: id, input: null }) : null,
   );
   const now = useNowSecond();
-  if (!canRead || query.error)
-    return <T>This device cannot check app permissions. Ask Dot to verify access.</T>;
-  if (query.data?.type !== "snapshot") return <T>Checking app permissions…</T>;
+  if (!canRead || query.error) return <T>Ask Dot to check access.</T>;
+  if (query.data?.type !== "snapshot") return <T>Checking permissions…</T>;
   const sessions = chatGPTGrants(query.data.payload.clientSessions, now);
-  if (!sessions.length)
-    return (
-      <T>
-        No current ChatGPT grant found by name. Set up the plugin or check an existing connection.
-      </T>
-    );
-  if (sessions.length > 1)
-    return <T>Multiple ChatGPT grants found. Check which one your Dot can use.</T>;
+  if (!sessions.length) return <T>No ChatGPT permission found by name.</T>;
+  if (sessions.length > 1) return <T>Multiple ChatGPT permissions found. Check access with Dot.</T>;
   const scopes = sessions[0]!.permissions ?? sessions[0]!.scopes;
   return scopes.includes(AuthOrchestrationOperateScope) ? (
-    <T>A ChatGPT grant allows thread actions. Check access to verify this Dot.</T>
+    <T>Found a ChatGPT grant for thread actions. Check access with Dot.</T>
   ) : (
-    <T>A read-only ChatGPT grant exists. Check access to verify this Dot.</T>
+    <T>Found a ChatGPT grant. Check access with Dot.</T>
   );
 }
 
@@ -130,8 +124,10 @@ export default function DotEnvironments({
   const current = candidates.find((c) => c.environmentId === (selected ?? initial));
   const id = current?.environmentId;
   const online = current?.connection.phase === "connected";
+  const setup = useAtomValue(mcpAppDialogRequestAtom);
+  const [setupTarget, setSetupTarget] = useState<EnvironmentId | null>(null);
+  const check = id && online ? environmentDraft(id, "check", draft) : null;
   const actions = [
-    ["check", ShieldCheck, gt`Check access`],
     ["projects", Folder, gt`List projects`],
     ["threads", ListChecks, gt`Review threads`],
     ["preferences", Settings2, gt`Show preferences`],
@@ -142,6 +138,8 @@ export default function DotEnvironments({
     ["change", SlidersHorizontal, gt`Change a preference`],
     ["custom", Pencil, draft ? gt`Use my draft` : gt`Write a request`],
   ] as const;
+  // Keep the selection mounted while the native wizard owns the modal.
+  if (setup) return null;
   return (
     <Dialog
       open
@@ -150,17 +148,10 @@ export default function DotEnvironments({
       }}
     >
       <WizardPopup>
-        <WizardHeader
-          title={gt`T3 environments`}
-          description={gt`Choose the machine your Dot should work on. T3 controls its permissions.`}
-        />
+        <WizardHeader title={gt`Connect Dot to T3 Code`} />
         <WizardPanel className="space-y-5">
           {candidates.length ? (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                {candidates.filter((c) => c.connection.phase === "connected").length} of{" "}
-                {candidates.length} environments connected
-              </p>
+            <div className="space-y-3">
               <Select
                 value={id ?? null}
                 onValueChange={(value) => {
@@ -197,18 +188,33 @@ export default function DotEnvironments({
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
+                    variant={setupTarget === id ? "outline" : "default"}
                     disabled={!online}
                     onClick={() => {
-                      onClose();
+                      select(id);
+                      setSetupTarget(id);
                       openDotSetup(id);
                     }}
                   >
                     <T>Set up ChatGPT</T>
                     <ArrowUpRight />
                   </Button>
+                  {online && (
+                    <Button
+                      size="sm"
+                      variant={setupTarget === id ? "default" : "outline"}
+                      disabled={!canDraft || !check}
+                      onClick={() => {
+                        if (canDraft && check) insert(check);
+                      }}
+                    >
+                      <ShieldCheck />
+                      <T>Check access</T>
+                    </Button>
+                  )}
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     onClick={() => {
                       onClose();
                       void navigate({ to: "/settings/access", search: { machine: id } });
@@ -225,10 +231,10 @@ export default function DotEnvironments({
             </p>
           )}
           {id && online && (
-            <div className="space-y-2 border-t pt-4">
-              <h3 className="text-sm font-medium">
+            <details className="space-y-2 border-t pt-4">
+              <summary className="cursor-pointer text-sm font-medium">
                 <T>Ask your Dot</T>
-              </h3>
+              </summary>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {actions.map(([key, Icon, label]) => {
                   const text = environmentDraft(id, key, draft);
@@ -249,27 +255,18 @@ export default function DotEnvironments({
                   );
                 })}
               </div>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {!canDraft ? (
-                  <T>Open Dot and finish any pending message, reply, call or attachment first.</T>
-                ) : !environmentDraft(id, "custom", draft) ? (
-                  <T>
-                    Check the environment ID and your draft. Remove an existing T3 request or
-                    shorten the message.
-                  </T>
-                ) : draft ? (
-                  <T>
-                    Use my draft adds the environment ID above your text. Nothing is sent until you
-                    press Send.
-                  </T>
-                ) : (
-                  <T>
-                    These shortcuts add an editable request with the environment ID. Review it
-                    before sending.
-                  </T>
-                )}
-              </p>
-            </div>
+            </details>
+          )}
+          {id && online && (!canDraft || !check) && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {!canDraft ? (
+                <T>Finish the current Dot interaction before checking access.</T>
+              ) : draft ? (
+                <T>Send or save your draft before checking access.</T>
+              ) : (
+                <T>Choose a machine with a valid environment ID.</T>
+              )}
+            </p>
           )}
         </WizardPanel>
         <WizardFooter

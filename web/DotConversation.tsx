@@ -755,6 +755,11 @@ export function DotConversation() {
         )}
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name || gt`ChatGPT Dot`}</h1>
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
+          {direct && ready && (
+            <Button size="sm" variant="outline" onClick={() => setShowEnvironments(true)}>
+              <T>Connect T3</T>
+            </Button>
+          )}
           {direct && ready && bridge?.control && (
             <Button
               variant="ghost"

@@ -602,7 +602,7 @@ diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/sr
        <WizardPanel>
 +        {forDot && choice === dotApp && step === 2 && open && (
 +          <ol className="mb-4 list-decimal space-y-2 ps-5 text-sm">
-+            <li><T>Open ChatGPT with your Dot’s account. Choose <strong>+ → Add custom MCP server</strong>.</T></li>
++            <li><T>Select <strong>Copy URL and open ChatGPT</strong> below. On the <strong>Plugins</strong> page (chatgpt.com/plugins), use your Dot’s account and select <strong>+ → Add custom MCP server</strong>.</T></li>
 +            <li><T>Paste the copied URL, choose <strong>OAuth</strong>, then create and install the plugin.</T></li>
 +            <li><T>Approve access in T3. Keep codes out of chat. Return here and select <strong>Done → Check access</strong>.</T></li>
 +          </ol>

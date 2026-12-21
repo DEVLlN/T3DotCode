@@ -18,7 +18,14 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
         version: ['0.1.17', '0.1.18-nightly.20261220.6533', '0.1.18-nightly.20261221.6574', '0.1.18-nightly.20261221.6587']
-    runs-on: ${{ matrix.os }}
+        include:
+          - os: macos-latest
+            version: '0.1.18-nightly.20261221.6574'
+            runner: macos-15-intel
+          - os: macos-latest
+            version: '0.1.18-nightly.20261221.6587'
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

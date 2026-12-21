@@ -21,5 +21,7 @@ if "%~1"=="" pause
 exit /b 0
 :failed
 echo T3DotCode could not start. Review the error above.
+if "%~1"=="--native" exit /b 1
+if "%~1"=="--native-list" exit /b 1
 pause
 exit /b 1

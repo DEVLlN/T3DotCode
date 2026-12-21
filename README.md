@@ -7,10 +7,12 @@
 ## Set up
 
 1. In T3 Code, look for **View → Use Custom Frontend…**. On Windows press **Alt** to reveal the menu. Older builds without this feature cannot load the add-on.
-2. On **Windows**, download and run [T3DotCode-Setup.cmd](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.cmd). It verifies and extracts the latest stable ZIP for you. On **macOS**, [download the ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip), extract it and open **T3DotCode.command**. Review the source before running it.
-3. If several compatible apps are installed, choose the one you use. For a portable or unlisted copy, provide its path or the exact version shown in **About T3 Code**.
-4. Press Enter to include in-app updates in setup. Wait for **Ready for T3 Code**. Save unsent work. In that app, choose **View → Use Custom Frontend…**, paste the folder path printed by setup, then select **Trust and Use** if you trust this code. T3 reloads its interface and remembers your choice.
+2. Download [Windows x64](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup-amd64.exe), [Windows ARM64](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup-arm64.exe) or [Mac, Intel and Apple silicon](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.dmg). On macOS 13 or later, open the disk image and run **T3DotCode Setup**. These installers are unsigned and the Mac app is not notarized. Your OS may block them.
+3. Select the T3 installation you use. Choose whether to enable in-app updates. To update an existing installation through setup, save drafts and quit that T3 app first.
+4. In T3 Code, choose **View → Use Custom Frontend…**, select the folder shown by setup and review the trust prompt.
 5. Click **ChatGPT Dot** and sign in on ChatGPT’s own page. The sign-in panel closes when your Dot conversation is available. The sidebar picks up the Dot’s name and artwork when ChatGPT makes them available.
+
+For a portable installation or manual setup, review and run [T3DotCode-Setup.cmd](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.cmd) on Windows or extract the [source ZIP](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode.zip) and run T3DotCode.command on Mac. On Windows, if the title says “Select”, press Esc once to resume console output.
 
 **Trust matters.** A custom frontend runs with your T3 permissions, including access to conversations, connected environments and command execution. Keep the generated folder private. Only select a build you trust. See [T3’s custom frontend guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md).
 
@@ -50,7 +52,7 @@ The helper compares the staged assets with the completed build and rechecks the 
 
 ## ChatGPT sign-in and privacy
 
-After your first connection, T3DotCode starts loading Dot in the background when T3 opens. Closing the Dot panel keeps its browser session ready for up to ten minutes while idle.
+After your first connection, T3DotCode starts loading Dot in the background when T3 opens. Recent messages stay in memory in the T3 window for a read-only preview while reconnecting. The add-on does not save that message cache to disk. Closing the Dot panel keeps its browser session ready for up to ten minutes while idle.
 
 You need a ChatGPT account with access to Dot. T3's model-provider sign-in and the ChatGPT website use separate sessions. T3DotCode uses a persistent, sandboxed T3 browser profile. ChatGPT determines when its session expires. The add-on does not import Chrome cookies, read login form fields or store passwords.
 
@@ -63,9 +65,11 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 
 When ChatGPT lists multiple Dots, open the arrow to the left of your Dot in the sidebar. Select a name to switch, use the pin beside each name to keep it visible, or choose **Pin all**. With no pins the sidebar follows the active Dot. Pins are saved on this device.
 
-You can also select your Dot’s name in the chat header to switch Dots. If yours isn’t listed, select **Choose in ChatGPT**, switch there and close the ChatGPT view. Finish your draft or remove attachments before switching.
+You can also select your Dot’s name in the chat header to switch Dots. If yours isn’t listed, select **Choose in ChatGPT**, switch there and close the ChatGPT view. Text drafts stay separate when switching between identified Dots in the same session. Finish replies, remove files and stop recordings before switching. For a manual switch in ChatGPT, finish any draft first.
 
-Select **Connect T3** and choose a machine. If you see **Copy URL and open ChatGPT**, start at step 2. If you already connected the server, skip to step 6.
+Press **Ctrl+Shift+J** on Windows or **Cmd+Shift+J** on Mac to search Dots from T3’s chat workspace. Choose a Dot with Enter. ChatGPT’s navigation supplies unread counts when available. Previously visited Dots can show their artwork. With Dot alerts enabled, use the bell beside each Dot to mute it. Inactive Dot alerts require the signed-in page to expose unread changes.
+
+Select **Connect T3** and choose a machine. Devices with an unexpired ChatGPT grant show it in the list. Use **Connect another account** for a different login. If you see **Copy URL and open ChatGPT**, start at step 2. If you already connected the server, skip to step 6.
 
 1. Select **Set up ChatGPT**. T3 opens its own sharing wizard with ChatGPT selected. Sign in to T3 Connect and enable the selected machine’s tunnel if prompted. This makes the server reachable through T3 Connect. Review any linked machines shown in the wizard.
 2. In T3, select **Copy URL and open ChatGPT**. This copies the server address and opens [ChatGPT Plugins](https://chatgpt.com/plugins) in your browser.
@@ -81,6 +85,10 @@ Use **Manage access** to review or revoke a connection on the selected machine. 
 ## What works and what to expect
 
 The chat UI supports replies, reactions, read receipts, activity, formatted text, call cards, attachment previews and sending up to ten files totaling 25 MB, subject to ChatGPT limits. Dictation uses T3’s speech controls. Calls and the floating computer preview depend on ChatGPT exposing those controls and T3 granting the relevant permissions. The mini player can request control when a remote session is available. If delivery is uncertain, check the thread before retrying. The add-on does not automatically resend.
+
+Hold the waveform button to record a voice message with microphone permission. Release to attach it and press Send after review. Escape cancels and recording stops after two minutes. ChatGPT must support audio file uploads. The phone button starts a live call where available.
+
+Replies update as ChatGPT renders them. **Latest messages** returns to the bottom without moving you while you read older messages. Reactions appear immediately and revert if unconfirmed. A submission indicator shows that the composer accepted a message. Read receipts come from ChatGPT.
 
 ### Dot workspace
 
@@ -130,3 +138,8 @@ Set `dotVersion` in `web/DotUpdates.tsx` to the release number without the leadi
 git archive --format=zip --prefix=T3DotCode/ -o T3DotCode.zip HEAD
 git archive --format=tar.gz --prefix=T3DotCode/ -o T3DotCode.tar.gz HEAD
 ```
+
+
+### Building native installers
+
+On a Mac with Xcode command-line tools and Go, create an empty output directory. Run `git archive -o "$out/kit.zip" HEAD scripts web T3DotCode.cmd T3DotCode.command LICENSE` then `bash installers/build.sh "$out"` with `out` set to that directory. The installers use the same pinned runtime and verified interface packages as the manual launchers.

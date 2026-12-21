@@ -42,7 +42,18 @@ async function dotDocument(action, expected) {
         continue;
       }
       if (path === room) continue;
-      dots.set(path, { name, path });
+      const badge = link.querySelector('[data-unread-count],[data-testid="unread-count"]');
+      const raw =
+        link.getAttribute("data-unread-count") ??
+        badge?.getAttribute("data-unread-count") ??
+        badge?.textContent?.trim();
+      const unread = /^\d{1,5}\+?$/.test(raw ?? "") ? parseInt(raw, 10) : 0;
+      const image = link.querySelector("img")?.currentSrc;
+      const icon =
+        image?.length < 110000 && /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(image)
+          ? image
+          : null;
+      dots.set(path, { name, path, ...(unread && { unread }), ...(icon && { icon }) });
       if (dots.size >= 50) break;
     }
     dots.delete(dotPath);
@@ -164,13 +175,18 @@ async function dotDocument(action, expected) {
     }
     return null;
   }
+  function tailSignature(row) {
+    if (!row) return "";
+    const text = row.textContent ?? "";
+    return JSON.stringify([row.dataset.messageId, text.length, text.slice(-80)]);
+  }
   if (action === "watchActivity") {
     if (room !== expected.room) return false;
     const previous = JSON.stringify(expected.activity);
     const signal = ".typing-indicator,.message-row[data-message-id]";
     const changed = () =>
       JSON.stringify(currentActivity()) !== previous ||
-      allRows().at(-1)?.dataset.messageId !== expected.lastRow;
+      tailSignature(allRows().at(-1)) !== expected.lastRow;
     if (changed()) return true;
     // Wake the regular read early. Never leave a permanent listener in
     // the page and never stream unrelated DOM changes back to T3.
@@ -184,7 +200,7 @@ async function dotDocument(action, expected) {
         const relevant = records.some(
           (record) =>
             (record.target.nodeType === 1 ? record.target : record.target.parentElement)?.closest(
-              ".typing-indicator",
+              signal,
             ) ||
             [...record.addedNodes, ...record.removedNodes].some(
               (node) => node.nodeType === 1 && (node.matches(signal) || node.querySelector(signal)),
@@ -1534,7 +1550,7 @@ async function dotDocument(action, expected) {
     identity: selected,
     ...choices(),
     messages,
-    lastRow: rows.at(-1)?.dataset.messageId,
+    lastRow: tailSignature(rows.at(-1)),
     name,
     icon,
     activity: currentActivity(),

@@ -12,6 +12,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDictationSubmissionShortcut } from "~/speech/useDictationSubmissionShortcut";
 import { prepareRecordingMicrophones } from "~/speech/browserMicrophones";
+import { DotVoice } from "./DotVoice";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
@@ -30,6 +31,8 @@ type Props = {
   direct: boolean;
   ready: boolean;
   calling: boolean;
+  recording: boolean;
+  setRecording: (value: boolean) => void;
   uploads: boolean;
   sending: boolean;
   blocked: boolean;
@@ -46,7 +49,7 @@ export function DotComposer(props: Props) {
       text={props.draft}
       textareaRef={props.textarea}
       onTextChange={props.setDraft}
-      disabled={props.sending || props.blocked || props.calling}
+      disabled={props.sending || props.blocked || props.calling || props.recording}
     >
       {(speech) => <DotComposerBody {...props} speech={speech} />}
     </SpeechTextField>
@@ -61,7 +64,7 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
   const picker = useRef<HTMLInputElement>(null);
   const { draft, setDraft, files, ready, sending, calling, blocked, direct, uploads, speech } =
     props;
-  const locked = sending || blocked || calling;
+  const locked = sending || blocked || calling || props.recording;
   const dictating = !!speech?.blocksSubmission;
   const queued = !!speech?.sendPending;
   const canSend =
@@ -191,6 +194,7 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
         )}
         <TextFieldDictationCover speech={speech}>
           <Textarea
+            data-dot-editor=""
             ref={textarea}
             unstyled
             rows={2}
@@ -267,6 +271,17 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
               <Mic />
             </Button>
           ) : null}
+          {direct &&
+            uploads &&
+            typeof MediaRecorder !== "undefined" &&
+            navigator.mediaDevices?.getUserMedia && (
+              <DotVoice
+                key={props.room}
+                add={props.add}
+                disabled={!ready || sending || blocked || calling || dictating}
+                setRecording={props.setRecording}
+              />
+            )}
           <Button
             variant={calling ? "destructive" : "ghost"}
             size="icon-sm-pill"

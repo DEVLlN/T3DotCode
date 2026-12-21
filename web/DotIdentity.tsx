@@ -75,7 +75,7 @@ export function DotIcon({ className }: { className: string }) {
 }
 
 // Only live ChatGPT navigation can supply switch destinations. Pins are preferences.
-export type DotChoice = { name: string; path: string };
+export type DotChoice = { name: string; path: string; icon?: string; unread?: number };
 let directory: DotChoice[] = [];
 export function updateDotDirectory(value?: {
   name?: string;

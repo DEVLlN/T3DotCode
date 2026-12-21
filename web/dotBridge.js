@@ -120,6 +120,7 @@ export function createDotBridge(preview, environmentId) {
     viewer,
     sending = false,
     generation = 0,
+    foregroundReads = 0,
     idle;
   let inspector, archive;
   function clearExtras() {
@@ -303,7 +304,24 @@ export function createDotBridge(preview, environmentId) {
     if (d.visible && !d.review) d.show(false);
     if (!d.last) localStorage.setItem(sessionFlag, "yes");
     d.session ??= crypto.randomUUID();
-    const dotKey = JSON.stringify([d.session, d.path, result.identity, result.name]);
+    const dotKey = JSON.stringify([
+      d.session,
+      result.dotPath || d.path,
+      result.identity,
+      result.name,
+    ]);
+    if (d.avatarSession !== d.session) {
+      d.avatarSession = d.session;
+      d.avatars = new Map();
+    }
+    if (result.icon && result.dotPath) {
+      d.avatars.set(JSON.stringify([result.dotPath, result.name]), result.icon);
+      if (d.avatars.size > 50) d.avatars.delete(d.avatars.keys().next().value);
+    }
+    for (const dot of result.dots) {
+      const icon = d.avatars.get(JSON.stringify([dot.path, dot.name]));
+      if (icon && !dot.icon) dot.icon = icon;
+    }
     d.last = {
       ...result,
       dotKey,
@@ -539,7 +557,10 @@ export function createDotBridge(preview, environmentId) {
   }
   const api = {
     tools,
-    read,
+    read() {
+      foregroundReads++;
+      return read();
+    },
     async switchDot(room, choice) {
       const d = current(room);
       if (!d || sending || d.visible || d.calling || d.review || d.last.hasDraft) return false;
@@ -592,20 +613,54 @@ export function createDotBridge(preview, environmentId) {
     },
     async prepare() {
       if (localStorage.getItem(sessionFlag) !== "yes") return loading;
+      const before = foregroundReads;
       const d = await ensure();
-      if (d && d === primary && !d.last && !d.visible) {
-        park();
-        // During prewarm, read the signed-in navigation only, never the transcript.
-        for (let i = 0; i < 24 && primary === d && !d.visible && !d.last; i++) {
-          if (d.ready && isDot(d.url)) {
-            const list = await execute(d, page, "directory");
-            if (list?.name && list.dots?.length && origin + list.room === d.url) return list;
-            if (list?.state === "login") return list;
+      if (before === foregroundReads && d && d === primary && !d.last && !d.visible) {
+        // Keep a read-only first frame in the current window, never on disk.
+        for (
+          let i = 0;
+          i < 6 && before === foregroundReads && primary === d && !d.visible && !d.last;
+          i++
+        ) {
+          const snapshot = await read();
+          if (before !== foregroundReads) return loading;
+          if (snapshot.state === "ready") {
+            if (primary === d && !d.visible) park();
+            return snapshot;
           }
-          await wait(500);
+          if (snapshot.state !== "loading") break;
+          await wait(250);
         }
+        if (before === foregroundReads && primary === d && !d.visible && !d.last) park();
       }
       return loading;
+    },
+    recover() {
+      const d = primary;
+      if (
+        !d ||
+        sending ||
+        d.calling ||
+        d.review ||
+        d.visible ||
+        d.picking ||
+        d.last?.hasDraft ||
+        (!d.error && (!d.last || Date.now() - d.started < 18000))
+      )
+        return false;
+      d.error = false;
+      d.ready = false;
+      d.started = Date.now();
+      const destination = d.path ? origin + d.path : home;
+      try {
+        if (d.guest.getURL() === destination) d.guest.reload();
+        else d.guest.src = destination;
+      } catch {
+        // Recreate a destroyed webview on the next read.
+        dispose();
+        return false;
+      }
+      return true;
     },
     onLoginNavigation(refresh) {
       const guest = primary?.guest;

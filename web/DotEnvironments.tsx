@@ -45,22 +45,52 @@ export function chatGPTGrants<
   );
 }
 
-function Grants({ id }: { id: EnvironmentId }) {
+function Grants({
+  id,
+  compact = false,
+  children,
+}: {
+  id: EnvironmentId;
+  compact?: boolean;
+  children?: React.ReactNode;
+}) {
   const canRead = useEnvironmentScope(id, AuthAccessReadScope);
   const query = useEnvironmentQuery(
     canRead ? authEnvironment.accessChanges({ environmentId: id, input: null }) : null,
   );
   const now = useNowSecond();
-  if (!canRead || query.error) return <T>Ask Dot to check access.</T>;
-  if (query.data?.type !== "snapshot") return <T>Checking permissions…</T>;
-  const sessions = chatGPTGrants(query.data.payload.clientSessions, now);
-  if (!sessions.length) return <T>No ChatGPT permission found by name.</T>;
-  if (sessions.length > 1) return <T>Multiple ChatGPT permissions found. Check access with Dot.</T>;
-  const scopes = sessions[0]!.permissions ?? sessions[0]!.scopes;
-  return scopes.includes(AuthOrchestrationOperateScope) ? (
-    <T>Found a ChatGPT grant for thread actions. Check access with Dot.</T>
-  ) : (
-    <T>Found a ChatGPT grant. Check access with Dot.</T>
+  if (compact) {
+    const linked =
+      canRead &&
+      !query.error &&
+      query.data?.type === "snapshot" &&
+      chatGPTGrants(query.data.payload.clientSessions, now).length > 0;
+    return linked ? <T>ChatGPT grant</T> : <T>Online</T>;
+  }
+  const sessions =
+    canRead && !query.error && query.data?.type === "snapshot"
+      ? chatGPTGrants(query.data.payload.clientSessions, now)
+      : [];
+  if (!sessions.length) return <>{children}</>;
+  const operate = sessions.some((s) =>
+    (s.permissions ?? s.scopes).includes(AuthOrchestrationOperateScope),
+  );
+  return (
+    <>
+      <p role="status" className="text-xs text-muted-foreground">
+        {operate ? (
+          <T>ChatGPT has thread permissions. Check access with this Dot.</T>
+        ) : (
+          <T>ChatGPT permission found. Check access with this Dot.</T>
+        )}
+      </p>
+      <details>
+        <summary className="cursor-pointer text-sm">
+          <T>Connect another account</T>
+        </summary>
+        <div className="pt-2">{children}</div>
+      </details>
+    </>
   );
 }
 
@@ -130,7 +160,13 @@ export default function DotEnvironments({
   const navigate = useNavigate();
   const { candidates, environment } = useAccessEnvironment(null);
   // Pin the choice for this dialog. Removal must never retarget an action.
-  const [initial] = useState(environment?.environmentId ?? null);
+  const [initial] = useState(() =>
+    environment?.connection.phase === "connected"
+      ? environment.environmentId
+      : (candidates.find((c) => c.connection.phase === "connected")?.environmentId ??
+        environment?.environmentId ??
+        null),
+  );
   const current = candidates.find((c) => c.environmentId === (selected ?? initial));
   const id = current?.environmentId;
   const online = current?.connection.phase === "connected";
@@ -193,28 +229,37 @@ export default function DotEnvironments({
                     onClick={() => select(c.environmentId)}
                   >
                     <span className="truncate">{settingsScopeEnvironmentLabel(c, candidates)}</span>
-                    <span className="text-xs text-muted-foreground">{c.connection.phase}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {c.connection.phase === "connected" ? (
+                        <Grants id={c.environmentId} compact />
+                      ) : (
+                        c.connection.phase
+                      )}
+                    </span>
                   </Button>
                 ))}
               </div>
-              {current &&
-                setupButton &&
-                (online &&
-                current.serverConfig?.environment.capabilities.mcpHostedApproval &&
-                hasCloudPublicConfig() ? (
-                  <DotQuickSetup key={id} environment={current} fallback={setupButton} />
-                ) : (
-                  setupButton
-                ))}
-              <p role="status" className="text-xs leading-5 text-muted-foreground">
-                {!id ? (
-                  <T>Choose an available environment.</T>
-                ) : !online ? (
-                  <T>Reconnect this machine in Environments to continue.</T>
-                ) : (
-                  <Grants key={id} id={id} />
-                )}
-              </p>
+              {id && current && online ? (
+                <Grants key={id} id={id}>
+                  {current.serverConfig?.environment.capabilities.mcpHostedApproval &&
+                  hasCloudPublicConfig() ? (
+                    <DotQuickSetup key={id} environment={current} fallback={setupButton} />
+                  ) : (
+                    setupButton
+                  )}
+                </Grants>
+              ) : (
+                <>
+                  {setupButton}
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {!id ? (
+                      <T>Choose an available environment.</T>
+                    ) : (
+                      <T>Reconnect this machine in Environments to continue.</T>
+                    )}
+                  </p>
+                </>
+              )}
               {id && (
                 <div className="flex flex-wrap gap-2">
                   {online && (

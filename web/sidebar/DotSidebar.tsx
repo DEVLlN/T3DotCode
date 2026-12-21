@@ -1,7 +1,7 @@
-import { Check, ChevronDown, Pin, PinOff } from "lucide-react";
+import { Bell, BellOff, Check, ChevronDown, Pin, PinOff } from "lucide-react";
 import { useState } from "react";
 import { DotUpdateBadge } from "../DotUpdates";
-import { useDotUnread } from "../dotInbox";
+import { toggleMute, useDotAlerts, useMutedDots, useDotUnread } from "../dotInbox";
 import { useGT } from "gt-react";
 import {
   DotIcon,
@@ -27,6 +27,8 @@ function readPins(): string[] {
 export function DotSidebar() {
   const gt = useGT();
   const unread = useDotUnread();
+  const alerts = useDotAlerts();
+  const muted = useMutedDots();
   const { name } = useDotIdentity();
   const dots = useDotDirectory();
   const [open, setOpen] = useState(false);
@@ -37,7 +39,19 @@ export function DotSidebar() {
   const current = dots[0] ?? { name: name || gt`ChatGPT Dot`, path: "" };
   const pinned = pins.flatMap((path) => dots.filter((dot) => dot.path === path));
   const rows = pinned.length ? pinned : [current];
-  const hiddenUnread = unread > 0 && !rows.includes(current);
+  const count = (dot: DotChoice) => (dot === current ? unread : (dot.unread ?? 0));
+  const hiddenUnread = dots.some((dot) => !rows.includes(dot) && count(dot) > 0);
+  function badge(dot: DotChoice) {
+    const total = count(dot);
+    return total > 0 ? (
+      <span
+        className="ml-auto rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+        aria-label={gt`${total} unread Dot messages`}
+      >
+        {total}
+      </span>
+    ) : null;
+  }
   const all = pinned.length === dots.length;
   function save(next: string[]) {
     setPins(next);
@@ -54,6 +68,8 @@ export function DotSidebar() {
   function avatar(dot: DotChoice) {
     return dot === current ? (
       <DotIcon className="size-5 shrink-0" />
+    ) : dot.icon ? (
+      <img className="size-5 shrink-0 object-contain" src={dot.icon} alt="" />
     ) : (
       <span
         aria-hidden
@@ -70,11 +86,7 @@ export function DotSidebar() {
           {dots.length > 1 && index === 0 && (
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger
-                aria-label={
-                  hiddenUnread
-                    ? gt`Choose Dots, ${unread} unread for ${current.name}`
-                    : gt`Choose Dots`
-                }
+                aria-label={hiddenUnread ? gt`Choose Dots, unread messages` : gt`Choose Dots`}
                 title={gt`Choose Dots`}
                 className="relative grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent"
               >
@@ -98,8 +110,25 @@ export function DotSidebar() {
                         >
                           {avatar(item)}
                           <span className="truncate">{item.name}</span>
+                          {badge(item)}
                           {item === current && <Check className="ml-auto size-4 shrink-0" />}
                         </button>
+                        {alerts && (
+                          <button
+                            type="button"
+                            aria-label={
+                              muted.has(item.path) ? gt`Unmute ${item.name}` : gt`Mute ${item.name}`
+                            }
+                            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent"
+                            onClick={() => toggleMute(item.path)}
+                          >
+                            {muted.has(item.path) ? (
+                              <BellOff className="size-4" />
+                            ) : (
+                              <Bell className="size-4" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           title={label}
@@ -145,14 +174,7 @@ export function DotSidebar() {
           >
             {avatar(dot)}
             <span className="truncate">{dot.name}</span>
-            {unread > 0 && dot === current && (
-              <span
-                className="ml-auto rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
-                aria-label={gt`${unread} unread Dot messages`}
-              >
-                {unread}
-              </span>
-            )}
+            {badge(dot)}
           </button>
           {index === 0 && <DotUpdateBadge />}
         </div>

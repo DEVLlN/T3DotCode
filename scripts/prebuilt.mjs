@@ -71,11 +71,22 @@ export async function prebuilt(base, version, tag, release) {
       signal: AbortSignal.timeout(180000),
     });
     if (!response.ok) throw Error("Frontend download failed");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (
-      bytes.length !== asset.size ||
-      "sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest
-    )
+    const bytes = Buffer.allocUnsafe(asset.size);
+    let received = 0,
+      reported = 0;
+    for await (const chunk of response.body) {
+      if (received + chunk.length > bytes.length) throw Error("Frontend exceeds expected size");
+      bytes.set(chunk, received);
+      received += chunk.length;
+      const percent = Math.floor((100 * received) / bytes.length);
+      if (percent >= reported + 5 || percent === 100) {
+        console.log("Downloading interface: " + percent + "%");
+        reported = percent;
+      }
+    }
+    if (received !== bytes.length) throw Error("Incomplete frontend download");
+    console.log("Checking and unpacking interface…");
+    if ("sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest)
       throw Error("Frontend checksum mismatch");
     const file = join(temp, "web.tgz");
     writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });

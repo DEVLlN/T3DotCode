@@ -203,7 +203,35 @@ async function setup() {
     if (/\.exe$/i.test(path)) path = dirname(path);
     return manage(base, { path }, false);
   }
-  const choice = refresh ? inspectApp(config.path) : await choose();
+  const native = command === "--native";
+  if (command === "--native-list") {
+    for (const candidate of detect().filter((a) => a.supported)) {
+      const key = installKey(candidate.path);
+      console.log(
+        "T3APP " +
+          JSON.stringify({
+            key,
+            path: candidate.path,
+            version: candidate.version,
+            existing: !!installedVersion(installFolder(base, candidate)),
+            helper:
+              existsSync(join(base, "restart", key, "config.json")) ||
+              existsSync(join(base, "helpers", key, "follow.json")),
+          }),
+      );
+    }
+    return;
+  }
+  const choice = native
+    ? detect().find(
+        (a) =>
+          installKey(a.path) === process.env.T3DOT_TARGET &&
+          a.version === process.env.T3DOT_VERSION,
+      )
+    : refresh
+      ? inspectApp(config.path)
+      : await choose();
+  if (native && !choice) throw Error("T3 Code changed. Reopen setup and select your app again.");
   if (!choice) return;
   const app = typeof choice === "string" ? null : choice;
   if (!app && ["--follow", "--unfollow", "--enable-restart", "--disable-restart"].includes(command))
@@ -221,6 +249,12 @@ async function setup() {
   const live = app ? config?.live || installFolder(base, app) : null;
   const interactive = process.stdin.isTTY && !command;
   let updater;
+  if (native) {
+    if (installedVersion(live) && isRunning(app))
+      throw Error("Save your work and quit the selected T3 Code app before updating.");
+    if (win) repairWindowsTask(base, app);
+    if (process.env.T3DOT_UPDATER === "yes") updater = "install";
+  }
   if (app && interactive) {
     if (win) repairWindowsTask(base, app);
     const helper = join(base, "restart", installKey(app.path));
@@ -372,6 +406,8 @@ async function setup() {
     record(result.state);
     if (result.backup) console.log("Previous build retained at", result.backup);
     if (command === "--follow") manage(base, app, true);
+    if (native && result.state === "pending")
+      throw Error("Quit the selected T3 Code app and run setup again.");
     if (result.state === "pending") {
       console.log(
         "Matching build is ready. Quit T3, then",
@@ -388,9 +424,14 @@ async function setup() {
         if (updater === "upgrade") configureRestart(base, app, false);
         configureRestart(base, app, true);
       } catch (error) {
+        if (native)
+          throw Error(
+            "Frontend installed at " + target + ". Updater unavailable: " + error.message,
+          );
         console.error("In-app updates unavailable. The frontend is installed.", error.message);
       }
     }
+    if (native) return console.log("T3DONE " + target);
     if (interactive && result.backup) {
       console.log("T3DotCode is ready at", target);
       if (existsSync(join(base, "helpers", installKey(app.path), "follow.json")))

@@ -1,3 +1,4 @@
+import { DotPalette } from "./DotPalette";
 import { DotUpdates } from "./DotUpdates";
 import { DotApproval } from "./DotApproval";
 import type { PanelResult } from "./DotPanel";
@@ -161,7 +162,8 @@ declare global {
       watchActivity?: (room: string) => Promise<boolean>;
       switchDot?: (room: string, choice: DotChoice | null) => Promise<boolean>;
       read: (local?: boolean) => Promise<Snapshot>;
-      prepare?: () => Promise<DotProfile & { state: string; dots?: DotChoice[]; dotPath?: string }>;
+      prepare?: () => Promise<Snapshot>;
+      recover?: () => boolean;
       view?: (action: "login" | "retry" | "close" | "hide") => Promise<{ state: string }>;
       computer?: (
         room: string,
@@ -210,8 +212,10 @@ export function DotConversation() {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [drafts, setDrafts] = useState(new Map<string, string>());
   const room = snapshot.state === "ready" ? snapshot.room : "";
-  const draft = drafts.get(room) ?? "";
-  function setDraft(value: string | ((old: string) => string), owner = room) {
+  const draftKey = snapshot.state === "ready" ? (snapshot.dotKey ?? room) : room;
+  const draft = drafts.get(draftKey) ?? "";
+  const [recording, setRecording] = useState(false);
+  function setDraft(value: string | ((old: string) => string), owner = draftKey) {
     setDrafts((previous) => {
       const text = typeof value === "string" ? value : value(previous.get(owner) ?? "");
       const next = new Map(previous);
@@ -235,6 +239,12 @@ export function DotConversation() {
     text: string;
   } | null>(null);
   const [reacting, setReacting] = useState(false);
+  const [reaction, setReaction] = useState<{
+    room: string;
+    id: string;
+    emoji: string;
+    remove: boolean;
+  } | null>(null);
   const [sentReplies, setSentReplies] = useState<
     { room: string; id: string; target: NonNullable<DotMessage["replyTo"]> }[]
   >([]);
@@ -282,6 +292,7 @@ export function DotConversation() {
   }
   const feed = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [away, setAway] = useState(false);
   const bridge = window.dotChat;
   const { name } = useDotIdentity();
   const direct = !!bridge?.view;
@@ -292,7 +303,7 @@ export function DotConversation() {
     setReview(false);
     setFiles([]);
     setReply(null);
-    setDraft((old) => (old === request.message.text ? "" : old), request.room);
+    setDraft((old) => (old === request.message.text ? "" : old), request.draftKey ?? request.room);
     setNotice("");
     setSending(false);
   }
@@ -373,6 +384,7 @@ export function DotConversation() {
             if (cancelled || !bridge.switchDot || value.state !== "ready") return;
             updateDotProfile(value);
             updateDotDirectory(value);
+            setSnapshot({ ...value, refreshing: true });
           })
           .catch(() => {});
       }, 0);
@@ -387,6 +399,15 @@ export function DotConversation() {
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     let readNumber = 0;
+    let failures = 0;
+    let nextRetry = 0;
+    let reading = false;
+    function wake() {
+      if (!active || reading) return;
+      clearTimeout(timer);
+      nextRetry = 0;
+      void refresh();
+    }
     let unsubscribe: (() => void) | undefined;
     const started = performance.now();
     async function refresh() {
@@ -394,16 +415,31 @@ export function DotConversation() {
       unsubscribe = undefined;
       const currentRead = ++readNumber;
       const revision = connectionRevision.current;
-      const value = await bridge!.read(direct).catch(() => ({ state: "error" }) as const);
+      reading = true;
+      const value =
+        navigator.onLine === false
+          ? { state: "offline" as const }
+          : await bridge!.read(direct).catch(() => ({ state: "error" }) as const);
+      reading = false;
       if (!active) return;
       if (revision !== connectionRevision.current) {
         timer = setTimeout(refresh, 300);
         return;
       }
+      if (
+        (value.state === "error" || value.state === "stalled") &&
+        !sending &&
+        !pending.current &&
+        Date.now() >= nextRetry
+      ) {
+        nextRetry = Date.now() + Math.min(60000, 2000 * 2 ** failures++);
+        bridge?.recover?.();
+      }
       if (value.state === "ready") {
+        failures = nextRetry = 0;
         updateDotProfile(value);
         updateDotDirectory(bridge?.switchDot ? value : undefined);
-      } else if (value.state !== "loading") {
+      } else if (!["loading", "offline", "error"].includes(value.state)) {
         requestDot(null);
         updateDotDirectory();
         if (value.state === "login" || value.state === "google") clearDotProfile();
@@ -422,7 +458,11 @@ export function DotConversation() {
       }
       confirmDelivery(value);
       setSnapshot((previous) => {
-        if (direct && value.state === "loading" && previous.state === "ready") {
+        if (
+          direct &&
+          ["loading", "offline", "error"].includes(value.state) &&
+          previous.state === "ready"
+        ) {
           return previous.refreshing ? previous : { ...previous, refreshing: true };
         }
         return JSON.stringify(previous) === JSON.stringify(value) ? previous : value;
@@ -464,13 +504,19 @@ export function DotConversation() {
             )
               return;
             clearTimeout(timer);
-            timer = setTimeout(refresh, 30);
+            timer = setTimeout(refresh, 75);
           })
           .catch(() => {});
       }
     }
+    const events = ["online", "offline", "pageshow", "focus"];
+    // Refresh after the browser resumes even if the OS skipped its online event.
+    events.forEach((event) => window.addEventListener(event, wake));
+    document.addEventListener("visibilitychange", wake);
     void refresh();
     return () => {
+      events.forEach((event) => window.removeEventListener(event, wake));
+      document.removeEventListener("visibilitychange", wake);
       active = false;
       unsubscribe?.();
       clearTimeout(timer);
@@ -487,7 +533,7 @@ export function DotConversation() {
   }, [visible]);
 
   async function control(action: "attach" | "call" | "dictate" | "hangup") {
-    if (!bridge || snapshot.state !== "ready" || connecting || sending) return;
+    if (!bridge || snapshot.state !== "ready" || connecting || sending || recording) return;
     if (direct && bridge.control) {
       setConnecting(true);
       connectionRevision.current++;
@@ -506,19 +552,37 @@ export function DotConversation() {
       return;
     }
   }
+  function optimistic(message: DotMessage, change: typeof reaction): DotMessage {
+    if (!change || change.room !== room || message.id !== change.id) return message;
+    const { ownReaction, ...rest } = message;
+    const reactions = [...(message.reactions ?? [])];
+    const index = ownReaction ? reactions.indexOf(ownReaction) : -1;
+    if (index >= 0) reactions.splice(index, 1);
+    if (!change.remove) reactions.push(change.emoji);
+    return { ...rest, reactions, ...(!change.remove && { ownReaction: change.emoji }) };
+  }
   async function react(message: DotMessage, emoji: string) {
     if (!direct || !bridge?.react || sending || reacting || snapshot.state !== "ready") return;
+    const change = { room, id: message.id, emoji, remove: message.ownReaction === emoji };
+    setReaction(change);
     setReacting(true);
     setNotice("");
     try {
       const changed = await bridge
         .react(snapshot.room, message.id, emoji, message.ownReaction === emoji)
         .catch(() => false);
-      if (!changed)
+      if (changed) {
+        setSnapshot((old) =>
+          old.state === "ready" && old.room === room
+            ? { ...old, messages: old.messages.map((m) => optimistic(m, change)) }
+            : old,
+        );
+      } else
         setNotice(
           gt`ChatGPT couldn’t confirm that reaction. Check the message before trying again.`,
         );
     } finally {
+      setReaction(null);
       setReacting(false);
     }
   }
@@ -526,6 +590,7 @@ export function DotConversation() {
     if (
       !bridge ||
       snapshot.state !== "ready" ||
+      recording ||
       snapshot.refreshing ||
       (!text.trim() && !files.length) ||
       sending ||
@@ -549,6 +614,7 @@ export function DotConversation() {
       return;
     }
     const request: LocalSend = {
+      draftKey,
       room: snapshot.room,
       message: {
         id: "t3-local-" + ++nextId.current,
@@ -666,7 +732,8 @@ export function DotConversation() {
   async function chooseDot(choice: DotChoice | null) {
     if (!bridge?.switchDot || !ready || reconnecting) return;
     if (
-      draft ||
+      (draft && (!snapshot.dotKey || !choice)) ||
+      recording ||
       files.length ||
       reply ||
       snapshot.hasDraft ||
@@ -707,7 +774,7 @@ export function DotConversation() {
   useEffect(() => {
     if (visible && ready && requested && !reconnecting) openRequested(requested);
   }, [visible, ready, requested, reconnecting]);
-  if (!visible) return null;
+  if (!visible) return <DotPalette />;
   const targetKey = snapshot.state === "ready" ? (snapshot.dotKey ?? room) : room;
   const computerOpen = !!room && direct && computerRoom === room;
   const savedDraft =
@@ -722,6 +789,7 @@ export function DotConversation() {
   const messages =
     snapshot.state === "ready"
       ? reconcileDotMessages(snapshot.room, snapshot.messages, outbox).rows.map((message) => {
+          message = optimistic(message, reaction);
           if (!message.self) return message;
           const quote =
             !message.replyTo &&
@@ -745,6 +813,7 @@ export function DotConversation() {
           : "relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
       }
     >
+      <DotPalette />
       {workspace && ready && bridge?.tools && (
         <Suspense fallback={null}>
           <DotWorkspace
@@ -1012,11 +1081,13 @@ export function DotConversation() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={feed}
+          inert={!!snapshot.refreshing}
           role="log"
           aria-label={gt`Dot messages`}
           onScroll={(e) => {
             const t = e.currentTarget;
             follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+            setAway(!follow.current);
           }}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 scrollbar-gutter-both"
         >
@@ -1306,12 +1377,30 @@ export function DotConversation() {
             </div>
           )}
         </div>
+        {away && ready && (
+          <Button
+            size="xs-pill"
+            variant="outline"
+            className="mx-auto mb-1"
+            onClick={() => {
+              const el = feed.current;
+              el?.scrollTo({
+                top: el.scrollHeight,
+                behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+                  ? "instant"
+                  : "smooth",
+              });
+            }}
+          >
+            <T>Latest messages</T>
+          </Button>
+        )}
         {snapshot.refreshing && (
           <div
             role="status"
             className="mx-auto mb-1 max-w-(--chat-content-max-width) text-xs text-muted-foreground"
           >
-            <T>Refreshing messages…</T>
+            {navigator.onLine === false ? <T>Offline</T> : <T>Refreshing messages…</T>}
           </div>
         )}
         {snapshot.saveFailed && (
@@ -1423,6 +1512,8 @@ export function DotConversation() {
           add={pickFiles}
           remove={(index) => setFiles((prev) => prev.filter((_, n) => n !== index))}
           room={room}
+          recording={recording}
+          setRecording={setRecording}
           submit={(text) => void send(text)}
           control={(action) => void control(action)}
           direct={direct}

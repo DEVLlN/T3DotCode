@@ -39,6 +39,7 @@ export type DotMessage = {
 };
 
 export type LocalSend = {
+  draftKey?: string;
   room: string;
   message: DotMessage;
   before: Set<string>;

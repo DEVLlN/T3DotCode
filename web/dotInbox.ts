@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { requestDot, updateDotDirectory } from "./DotIdentity";
 import type { DotMessage } from "./dotDelivery";
 type Bridge = NonNullable<Window["dotChat"]>;
 type Snapshot = Awaited<ReturnType<Bridge["read"]>>;
@@ -16,6 +17,22 @@ let enabled = false,
 try {
   enabled = localStorage.getItem(key) === "yes";
 } catch {}
+const muteKey = "t3.dot.muted";
+let muted = new Set<string>();
+try {
+  const saved = JSON.parse(localStorage.getItem(muteKey) ?? "[]");
+  if (Array.isArray(saved)) muted = new Set(saved.filter((path) => typeof path === "string"));
+} catch {}
+export const useMutedDots = () => useSyncExternalStore(subscribe, () => muted);
+export function toggleMute(path: string) {
+  muted = new Set(muted);
+  if (muted.has(path)) muted.delete(path);
+  else muted.add(path);
+  try {
+    localStorage.setItem(muteKey, JSON.stringify([...muted]));
+  } catch {}
+  notify();
+}
 export const useDotAlerts = () =>
   useSyncExternalStore(
     subscribe,
@@ -57,6 +74,7 @@ export function useDotInbox(
 ) {
   const active = useDotAlerts() && direct;
   const last = useRef<string[]>([]);
+  const counts = useRef(new Map<string, number>());
   const working = useRef(false);
   const requests = useRef(new Set<string>());
   const previousRoom = useRef("");
@@ -77,7 +95,9 @@ export function useDotInbox(
       }
     };
     function observe(value: Snapshot) {
-      if (value.state === "login") {
+      if (value.state === "login" || value.state === "google") {
+        counts.current.clear();
+        updateDotDirectory();
         last.current = [];
         requests.current.clear();
         previousRoom.current = "";
@@ -87,7 +107,31 @@ export function useDotInbox(
         return;
       }
       if (value.state !== "ready" || value.refreshing) return;
+      if (!visible && bridge?.switchDot) updateDotDirectory(value);
+      const nextCounts = new Map<string, number>();
+      for (const dot of value.dots ?? []) {
+        const previous = counts.current.get(dot.path);
+        const total = dot.unread ?? 0;
+        nextCounts.set(dot.path, total);
+        if (muted.has(dot.path) || previous === undefined || total <= previous) continue;
+        try {
+          if (Notification.permission !== "granted") continue;
+          const note = new Notification(dot.name, {
+            body: "New Dot message",
+            tag: "dot-" + dot.path,
+          });
+          note.onclick = () => {
+            window.focus();
+            requestDot(dot);
+            openRef.current();
+            note.close();
+          };
+        } catch {}
+      }
+      counts.current = nextCounts;
       if (previousRoom.current !== value.room) {
+        unread = 0;
+        notify();
         last.current = [];
         working.current = false;
         requests.current.clear();
@@ -112,15 +156,18 @@ export function useDotInbox(
         unread += count;
         notify();
         try {
-          if (Notification.permission === "granted") {
+          if (!muted.has(value.dotPath ?? "") && Notification.permission === "granted") {
             const note = new Notification(
               approval ? "Dot needs your decision" : count ? "New Dot reply" : "Dot activity ended",
               {
                 tag: "t3-dot",
+                body: value.name ?? "",
               },
             );
             note.onclick = () => {
               window.focus();
+              if (value.dotPath && value.name)
+                requestDot({ path: value.dotPath, name: value.name });
               openRef.current();
               note.close();
             };

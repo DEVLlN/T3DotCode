@@ -141,6 +141,11 @@ app
     assert.equal(await js("window.wake"), true);
     assert.equal(await guest("window.sends"), 1);
     assert.equal((await until("ready")).messages[1].text, "hello");
+    await js("window.streamWake = testBridge.watchActivity(" + room + ");true");
+    await guest(
+      'document.querySelector(".message-row:last-of-type .message-text").append(" streamed")',
+    );
+    assert.equal(await js("window.streamWake"), true);
     const setFace = (html) =>
       guest(
         'document.querySelector("[data-testid=dot-profile-button]").innerHTML=' +
@@ -367,7 +372,7 @@ app
     assert.notEqual(next.room, ready.room);
     assert.equal((await js('testBridge.send("duplicate",' + room + ")")).state, "busy");
     await guest(
-      `document.body.insertAdjacentHTML("beforeend",'<nav><a aria-current="page" href="/dots/luna">Luna</a><a href="/dots/nova">Nova</a><a href="https://example.org/dots/evil">Fake</a><a href="/dots/nova?token=secret">Private</a></nav><div class="message-row"><nav><a href="/dots/forged">Wrong</a></nav></div>')`,
+      `document.body.insertAdjacentHTML("beforeend",'<nav><a aria-current="page" href="/dots/luna">Luna</a><a data-unread-count="3" href="/dots/nova">Nova</a><a href="https://example.org/dots/evil">Fake</a><a href="/dots/nova?token=secret">Private</a></nav><div class="message-row"><nav><a href="/dots/forged">Wrong</a></nav></div>')`,
     );
     const listed = await until("ready");
     assert.equal(listed.dotPath, "/dots/luna");
@@ -376,6 +381,7 @@ app
       choices.map((d) => d.name),
       ["Nova"],
     );
+    assert.equal(choices[0].unread, 3);
     const switchTo = (choice) =>
       js("testBridge.switchDot(" + JSON.stringify(next.room) + "," + JSON.stringify(choice) + ")");
     assert.equal(await switchTo({ name: "Fake", path: "/dots/evil" }), false);

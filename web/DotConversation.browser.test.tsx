@@ -1236,3 +1236,120 @@ it("shows the sidebar picker only for multiple Dots and opens pinned Dots withou
     delete window.dotChat;
   }
 });
+
+it("uses the Dot palette to switch and restore independent text drafts", async () => {
+  const names = ["Luna", "Nova"];
+  let active = names[0]!;
+  let revision = 0;
+  const send = vi.fn();
+  window.dotChat = {
+    view: async () => ({ state: "loading" }),
+    read: async () => ({
+      state: "ready",
+      room: revision + "|" + active,
+      name: active,
+      dotKey: "session-" + active,
+      dotPath: "/dots/" + active,
+      dots: names
+        .filter((n) => n !== active)
+        .map((name) => ({ name, path: "/dots/" + name, unread: 3 })),
+      messages: [{ id: "hello", text: "Hello " + active, self: false }],
+    }),
+    switchDot: async (_room, choice) => {
+      active = choice!.name;
+      revision++;
+      return true;
+    },
+    send,
+  };
+  try {
+    await using screen = await render(
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <DotSidebar />
+        <DotConversation />
+      </SidebarProvider>,
+    );
+    await act(async () => {
+      await screen.router!.navigate({ href: "/dot" });
+    });
+    const box = screen.getByRole("textbox", { name: "Message Dot" });
+    await box.fill("Luna's draft");
+    for (const name of ["Nova", "Luna"]) {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          ctrlKey: true,
+          shiftKey: true,
+          code: "KeyJ",
+          bubbles: true,
+        }),
+      );
+      await page.getByRole("textbox", { name: "Find a Dot" }).fill(name);
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByText("Hello " + name)).toBeVisible();
+      if (name === "Nova") {
+        await expect.element(box).toHaveValue("");
+        await box.fill("Nova's draft");
+      }
+    }
+    await expect.element(box).toHaveValue("Luna's draft");
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    delete window.dotChat;
+    sessionStorage.removeItem("t3.dot.windowDraft");
+  }
+});
+
+it("records only while held and stages a voice attachment without sending", async () => {
+  const send = vi.fn();
+  const stop = vi.fn();
+  const stream = { getTracks: () => [{ stop }] };
+  const microphone = vi
+    .spyOn(navigator.mediaDevices, "getUserMedia")
+    .mockResolvedValue(stream as unknown as MediaStream);
+  class Recorder {
+    state = "inactive";
+    stream = stream;
+    mimeType = "audio/webm";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["audio"]) });
+      this.onstop?.();
+    }
+  }
+  vi.stubGlobal("MediaRecorder", Recorder);
+  window.dotChat = {
+    view: async () => ({ state: "loading" }),
+    read: async () => ({ state: "ready", room: "voice", uploads: true, messages: [] }),
+    send,
+  };
+  try {
+    await using screen = await render(
+      <SidebarProvider>
+        <DotConversation />
+      </SidebarProvider>,
+    );
+    await act(async () => {
+      await screen.router!.navigate({ href: "/dot" });
+    });
+    const button = screen.getByRole("button", { name: "Hold to record voice message" });
+    await expect.element(button).toBeVisible();
+    expect(microphone).not.toHaveBeenCalled();
+    const element = button.element();
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    await expect.element(screen.getByRole("button", { name: "Release to attach" })).toBeVisible();
+    element.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+    await expect.element(screen.getByRole("button", { name: /Remove Voice-.*webm/ })).toBeVisible();
+    expect(stop).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    microphone.mockRestore();
+    vi.unstubAllGlobals();
+    delete window.dotChat;
+  }
+});

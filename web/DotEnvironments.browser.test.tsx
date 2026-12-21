@@ -53,8 +53,12 @@ it("targets the selected server for setup and editable requests without sending 
     const box = screen.getByRole("textbox", { name: "Message Dot" });
     await expect.element(box).toBeVisible();
     await open();
-    await userEvent.click(page.getByLabelText("T3 environment", { exact: true }));
-    await userEvent.click(page.getByRole("option", { name: "Build server" }));
+    await userEvent.click(page.getByRole("button", { name: "Check all online devices" }));
+    expect((box.element() as HTMLTextAreaElement).value).toMatch(/alpha-123.*beta-456/);
+    expect((box.element() as HTMLTextAreaElement).value).not.toContain("gamma-789");
+    await box.fill("");
+    await open();
+    await userEvent.click(page.getByRole("button", { name: /Build server/ }));
     await userEvent.click(page.getByRole("button", { name: "Set up ChatGPT" }));
     expect(appAtomRegistry.get(mcpAppDialogRequestAtom)).toEqual({
       environmentId: "beta-456",

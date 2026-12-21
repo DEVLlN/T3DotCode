@@ -19,6 +19,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { DotQuickSetup } from "./mcp/UseInAnotherAppDialog";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { authEnvironment } from "../state/auth";
 import { useEnvironmentQuery } from "../state/query";
@@ -28,7 +30,6 @@ import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
 import { useAccessEnvironment } from "./settings/useAccessEnvironment";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "./ui/wizard";
 
 // A server can name its own client. This is a hint, never proof that the
@@ -99,7 +100,15 @@ export function environmentDraft(id: string, action: Action, draft: string) {
     : result;
 }
 
+export function devicesDraft(ids: readonly string[]) {
+  const unique = [...new Set(ids)];
+  if (unique.length < 2 || unique.some((id) => !environmentDraft(id, "check", ""))) return null;
+  const request = `Check my T3 access for these environment IDs only: ${JSON.stringify(unique)}. Use t3_environment_links where available, then t3_environment_read to verify each exact ID. Report the device name and available actions for each verified match. Mark missing or unreachable devices separately. Do not substitute another device or change anything.`;
+  return request.length <= 16000 ? request : null;
+}
+
 type Props = {
+  dotName?: string;
   selected: EnvironmentId | null;
   select: (id: EnvironmentId) => void;
   onClose: () => void;
@@ -109,6 +118,7 @@ type Props = {
 };
 
 export default function DotEnvironments({
+  dotName,
   selected,
   select,
   onClose,
@@ -126,6 +136,24 @@ export default function DotEnvironments({
   const online = current?.connection.phase === "connected";
   const setup = useAtomValue(mcpAppDialogRequestAtom);
   const [setupTarget, setSetupTarget] = useState<EnvironmentId | null>(null);
+  const all = devicesDraft(
+    candidates.filter((c) => c.connection.phase === "connected").map((c) => c.environmentId),
+  );
+  const setupButton = id && (
+    <Button
+      size="sm"
+      variant={setupTarget === id ? "outline" : "default"}
+      disabled={!online}
+      onClick={() => {
+        select(id);
+        setSetupTarget(id);
+        openDotSetup(id);
+      }}
+    >
+      <T>Set up ChatGPT</T>
+      <ArrowUpRight />
+    </Button>
+  );
   const check = id && online ? environmentDraft(id, "check", draft) : null;
   const actions = [
     ["projects", Folder, gt`List projects`],
@@ -148,33 +176,36 @@ export default function DotEnvironments({
       }}
     >
       <WizardPopup>
-        <WizardHeader title={gt`Connect Dot to T3 Code`} />
+        <WizardHeader
+          title={dotName ? gt`Connect ${{ name: dotName }} to T3 Code` : gt`Connect Dot to T3 Code`}
+        />
         <WizardPanel className="space-y-5">
           {candidates.length ? (
             <div className="space-y-3">
-              <Select
-                value={id ?? null}
-                onValueChange={(value) => {
-                  const match = candidates.find((c) => c.environmentId === value);
-                  if (match) select(match.environmentId);
-                }}
-              >
-                <SelectTrigger aria-label={gt`T3 environment`} className="w-full">
-                  <SelectValue placeholder={gt`Choose an environment`}>
-                    {current ? settingsScopeEnvironmentLabel(current, candidates) : null}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup alignItemWithTrigger={false}>
-                  {candidates.map((c) => (
-                    <SelectItem key={c.environmentId} value={c.environmentId}>
-                      <span className="truncate">
-                        {settingsScopeEnvironmentLabel(c, candidates)}
-                        <span aria-hidden="true"> · {c.connection.phase}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <div role="group" aria-label={gt`T3 devices`} className="flex flex-col gap-1">
+                {candidates.map((c) => (
+                  <Button
+                    key={c.environmentId}
+                    size="sm"
+                    className="justify-between"
+                    aria-pressed={id === c.environmentId}
+                    variant={id === c.environmentId ? "secondary" : "outline"}
+                    onClick={() => select(c.environmentId)}
+                  >
+                    <span className="truncate">{settingsScopeEnvironmentLabel(c, candidates)}</span>
+                    <span className="text-xs text-muted-foreground">{c.connection.phase}</span>
+                  </Button>
+                ))}
+              </div>
+              {current &&
+                setupButton &&
+                (online &&
+                current.serverConfig?.environment.capabilities.mcpHostedApproval &&
+                hasCloudPublicConfig() ? (
+                  <DotQuickSetup key={id} environment={current} fallback={setupButton} />
+                ) : (
+                  setupButton
+                ))}
               <p role="status" className="text-xs leading-5 text-muted-foreground">
                 {!id ? (
                   <T>Choose an available environment.</T>
@@ -186,19 +217,6 @@ export default function DotEnvironments({
               </p>
               {id && (
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant={setupTarget === id ? "outline" : "default"}
-                    disabled={!online}
-                    onClick={() => {
-                      select(id);
-                      setSetupTarget(id);
-                      openDotSetup(id);
-                    }}
-                  >
-                    <T>Set up ChatGPT</T>
-                    <ArrowUpRight />
-                  </Button>
                   {online && (
                     <Button
                       size="sm"
@@ -210,6 +228,19 @@ export default function DotEnvironments({
                     >
                       <ShieldCheck />
                       <T>Check access</T>
+                    </Button>
+                  )}
+                  {all && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!canDraft || !!draft}
+                      onClick={() => {
+                        if (canDraft && !draft) insert(all);
+                      }}
+                    >
+                      <Network />
+                      <T>Check all online devices</T>
                     </Button>
                   )}
                   <Button

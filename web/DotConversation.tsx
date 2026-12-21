@@ -25,7 +25,16 @@ import {
   type DotProfile,
 } from "./DotIdentity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { Maximize2, PanelRightOpen, Ellipsis, X, Reply, Monitor } from "lucide-react";
+import {
+  Network,
+  ChevronDown,
+  Maximize2,
+  PanelRightOpen,
+  Ellipsis,
+  X,
+  Reply,
+  Monitor,
+} from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { isElectron } from "~/env";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
@@ -84,6 +93,7 @@ function DotTimestamp({ message }: { message: DotMessage }) {
   );
 }
 
+type DotChoice = { name: string; path: string };
 type DotFile = { name: string; type: string; data: string };
 async function encodeFile(file: File): Promise<DotFile> {
   const data = await new Promise<string>((resolve, reject) => {
@@ -105,7 +115,7 @@ type Snapshot = DotProfile & {
   controls?: boolean;
   uploads?: boolean;
 } & (
-    | { state: "ready"; room: string; messages: DotMessage[] }
+    | { state: "ready"; room: string; dots?: DotChoice[]; dotKey?: string; messages: DotMessage[] }
     | {
         state:
           | "login"
@@ -137,6 +147,7 @@ declare global {
         },
       ) => Promise<PanelResult | null>;
       watchActivity?: (room: string) => Promise<boolean>;
+      switchDot?: (room: string, choice: DotChoice | null) => Promise<boolean>;
       read: (local?: boolean) => Promise<Snapshot>;
       view?: (
         action: "login" | "retry" | "close" | "prepare" | "hide",
@@ -183,9 +194,21 @@ export function DotConversation() {
   const [workspace, setWorkspace] = useState<Section | null>(null);
   const [updates, setUpdates] = useState(false);
   const [showEnvironments, setShowEnvironments] = useState(false);
-  const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
-  const [draft, setDraft] = useState("");
+  const [targets, setTargets] = useState(new Map<string, EnvironmentId>());
+
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
+  const [drafts, setDrafts] = useState(new Map<string, string>());
+  const room = snapshot.state === "ready" ? snapshot.room : "";
+  const draft = drafts.get(room) ?? "";
+  function setDraft(value: string | ((old: string) => string), owner = room) {
+    setDrafts((previous) => {
+      const text = typeof value === "string" ? value : value(previous.get(owner) ?? "");
+      const next = new Map(previous);
+      if (text) next.set(owner, text);
+      else next.delete(owner);
+      return next;
+    });
+  }
   const [notice, setNotice] = useState("");
   const [blockedRoom, setBlockedRoom] = useState<string | null>(null);
   const [review, setReview] = useState(false);
@@ -258,7 +281,7 @@ export function DotConversation() {
     setReview(false);
     setFiles([]);
     setReply(null);
-    setDraft((old) => (old === request.message.text ? "" : old));
+    setDraft((old) => (old === request.message.text ? "" : old), request.room);
     setNotice("");
     setSending(false);
   }
@@ -601,7 +624,38 @@ export function DotConversation() {
   const ready = snapshot.state === "ready" && !snapshot.refreshing;
   const activity = ready && !snapshot.calling ? snapshot.activity : null;
   const activityText = activity?.kind === "typing" ? gt`Typing` : activity?.label || gt`Working`;
-  const room = snapshot.state === "ready" ? snapshot.room : "";
+  async function chooseDot(choice: DotChoice | null) {
+    if (!bridge?.switchDot || !ready || reconnecting) return;
+    if (
+      draft ||
+      files.length ||
+      reply ||
+      snapshot.hasDraft ||
+      snapshot.reviewingDraft ||
+      snapshot.calling ||
+      sending ||
+      reacting ||
+      review ||
+      connecting ||
+      pending.current ||
+      computerRoom
+    ) {
+      setNotice(gt`Finish your current message, call or computer session before switching Dots.`);
+      return;
+    }
+    connectionRevision.current++;
+    setReconnecting(true);
+    const changed = await bridge.switchDot(room, choice).catch(() => false);
+    if (changed) {
+      clearDotProfile();
+      setSnapshot({ state: "loading" });
+      setNotice("");
+      setWorkspace(null);
+      setShowEnvironments(false);
+    } else setNotice(gt`Couldn’t switch Dots. Check ChatGPT for an unfinished draft.`);
+    setReconnecting(false);
+  }
+  const targetKey = snapshot.state === "ready" ? (snapshot.dotKey ?? room) : room;
   const computerOpen = !!room && direct && computerRoom === room;
   const savedDraft =
     direct &&
@@ -675,8 +729,10 @@ export function DotConversation() {
       {showEnvironments && (
         <Suspense fallback={null}>
           <DotEnvironments
-            selected={environmentId}
-            select={setEnvironmentId}
+            key={room}
+            dotName={snapshot.name}
+            selected={targets.get(targetKey) ?? null}
+            select={(id) => setTargets((prev) => new Map(prev).set(targetKey, id))}
             onClose={() => setShowEnvironments(false)}
             draft={draft}
             canDraft={
@@ -739,7 +795,9 @@ export function DotConversation() {
       <WorkspacePageHeader
         electron={isElectron}
         className={
-          full ? "gap-2 border-b border-border/50" : "gap-2 border-b border-border/50 pl-3! pr-2"
+          full
+            ? "@container gap-2 border-b border-border/50"
+            : "@container gap-1 border-b border-border/50 pl-3! pr-2"
         }
       >
         {full && <SidebarTrigger />}
@@ -756,11 +814,45 @@ export function DotConversation() {
         ) : (
           <DotIcon className="size-6 shrink-0" />
         )}
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name || gt`ChatGPT Dot`}</h1>
+        <h1 className="min-w-14 flex-1 truncate text-sm font-semibold">
+          {ready && bridge?.switchDot ? (
+            <Menu>
+              <MenuTrigger
+                aria-label={gt`Switch Dot`}
+                title={gt`Switch Dot`}
+                className="flex max-w-full items-center gap-1 rounded-md hover:bg-accent px-1 py-1 [-webkit-app-region:no-drag]"
+              >
+                <span className="truncate">{snapshot.name || name || gt`ChatGPT Dot`}</span>
+                <ChevronDown className="size-3.5 shrink-0" />
+              </MenuTrigger>
+              <MenuPopup align="start" width="content">
+                {snapshot.dots?.map((dot) => (
+                  <MenuItem key={dot.path} onClick={() => void chooseDot(dot)}>
+                    {dot.name}
+                  </MenuItem>
+                ))}
+                <MenuItem onClick={() => void chooseDot(null)}>
+                  <T>Choose in ChatGPT</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : (
+            name || gt`ChatGPT Dot`
+          )}
+        </h1>
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
           {direct && ready && (
-            <Button size="sm" variant="outline" onClick={() => setShowEnvironments(true)}>
-              <T>Connect T3</T>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={gt`Connect T3`}
+              title={gt`Connect T3`}
+              onClick={() => setShowEnvironments(true)}
+            >
+              <Network />
+              <span className="hidden @min-[390px]:inline">
+                <T>Connect T3</T>
+              </span>
             </Button>
           )}
           {direct && ready && bridge?.control && (
@@ -1285,7 +1377,12 @@ export function DotConversation() {
           uploads={!!snapshot.uploads}
           sending={sending}
           blocked={
-            connecting || reacting || review || !!snapshot.refreshing || !!snapshot.reviewingDraft
+            reconnecting ||
+            connecting ||
+            reacting ||
+            review ||
+            !!snapshot.refreshing ||
+            !!snapshot.reviewingDraft
           }
         />
       </div>

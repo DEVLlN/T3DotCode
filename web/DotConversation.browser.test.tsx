@@ -1117,3 +1117,54 @@ it("hides the provisional bubble during review and accepts a late multiline echo
     delete window.dotChat;
   }
 });
+
+it("blocks switching with an unfinished draft and routes the next message to the selected Dot", async () => {
+  let active = "Luna";
+  const send = vi.fn(async () => ({ state: "submitted" as const }));
+  const switchDot = vi.fn(async () => {
+    active = "Nova";
+    return true;
+  });
+  window.dotChat = {
+    view: async () => ({ state: "loading" }),
+    read: async () => ({
+      state: "ready",
+      room: active,
+      name: active,
+      dots: [{ path: "/dots/nova", name: "Nova" }],
+      messages: [{ id: "one", self: false, text: "Hello from " + active }],
+    }),
+    switchDot,
+    send,
+  };
+  try {
+    await using screen = await render(
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <DotSidebar />
+        <DotConversation />
+      </SidebarProvider>,
+    );
+    await act(async () => {
+      await screen.router!.navigate({ href: "/dot" });
+    });
+    const box = screen.getByRole("textbox", { name: "Message Dot" });
+    const choose = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Switch Dot" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "Nova" }));
+    };
+    await box.fill("Private draft");
+    await choose();
+    expect(switchDot).not.toHaveBeenCalled();
+    await expect.element(box).toHaveValue("Private draft");
+    await box.fill("");
+    await choose();
+    await expect.element(screen.getByText("Hello from Nova")).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+    await box.fill("Hello");
+    await userEvent.click(screen.getByRole("button", { name: "Send to Dot" }));
+    expect(send).toHaveBeenCalledExactlyOnceWith("Hello", "Nova");
+  } finally {
+    delete window.dotChat;
+  }
+});

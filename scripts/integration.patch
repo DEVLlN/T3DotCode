@@ -636,3 +636,18 @@ diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/sr
                <T>Next</T>
              </Button>
            )}
+@@ -270,1 +270,14 @@
++export function DotQuickSetup({ environment, fallback }: {
++  environment: EnvironmentPresentation;
++  fallback: ReactNode;
++}) {
++  const { gate } = useGate(environment);
++  const app = MCP_APPS.find(item => item.id === "chatgpt" && !item.hidden);
++  if (!app || gate.kind !== "open") return fallback;
++  return <div className="space-y-2">
++    <PrimaryAction app={app} mcpUrl={gate.mcpUrl} />
++    <p className="text-xs text-muted-foreground"><T>In ChatGPT Plugins, choose + → Add custom MCP server. Paste the URL, choose OAuth, then install and approve access.</T></p>
++  </div>;
++}
++
+ function useGate(environment: EnvironmentPresentation) {

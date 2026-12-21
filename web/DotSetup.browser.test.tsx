@@ -4,6 +4,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { render } from "../../test/render";
+import { DotQuickSetup } from "./mcp/UseInAnotherAppDialog";
+import { useAccessEnvironment } from "./settings/useAccessEnvironment";
 import { UseInAnotherAppDialogHost } from "./LazyRootDialogs";
 import { closeUseInAnotherApp, openDotSetup } from "./mcp/useInAnotherAppDialogStore";
 
@@ -68,3 +70,19 @@ for (const target of ["hosted", "legacy", "removed"]) {
     }
   });
 }
+
+it("shows the direct ChatGPT handoff when the selected hosted gate is open", async () => {
+  function ReadyDevice() {
+    const { environment } = useAccessEnvironment(EnvironmentId.make("hosted"));
+    return <DotQuickSetup environment={environment!} fallback={<button>Fallback</button>} />;
+  }
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ReadyDevice />
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Copy URL and open ChatGPT" }))
+    .toBeVisible();
+  expect(screen.getByText("Fallback").query()).toBeNull();
+});

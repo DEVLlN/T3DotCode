@@ -118,7 +118,7 @@ app
     assert.match(ready.icon, /^data:image\/png;base64,/);
     assert.equal(ready.messages[0].text, "Hi there");
     assert.equal(await js('document.querySelector("section").inert'), true);
-    const room = JSON.stringify(ready.room);
+    let room = JSON.stringify(ready.room);
     assert.equal((await js('testBridge.send("hello",' + room + ")")).state, "accepted");
     assert.equal((await until("ready")).messages[1].text, "hello");
     const guest = (code) =>
@@ -212,6 +212,9 @@ app
     win.hide();
     await setFace('<canvas width="32" height="32"></canvas>');
     await guest('document.querySelector("canvas").getContext("2d").fillRect(0,0,32,32)');
+    assert.notEqual(recovered.room, ready.room);
+    assert.equal((await js('testBridge.send("wrong Dot",' + room + ")")).state, "busy");
+    room = JSON.stringify(recovered.room);
     // The profile panel in the second guest can expose a richer design.
     await js("testBridge.tools(" + room + ',"dashboard")');
     assert.deepEqual(await pixel((await until("ready")).icon), [255, 0, 128, 255]);
@@ -225,6 +228,11 @@ app
     await guest(
       'document.querySelector("[data-testid=dot-profile-button]").ariaLabel="Open Luna’s profile"',
     );
+    assert.equal(
+      (await js('testBridge.send("wrong Dot",' + JSON.stringify(renamed.room) + ")")).state,
+      "busy",
+    );
+    room = JSON.stringify((await until("ready")).room);
     assert.equal(
       (await js('testBridge.send("a reply",' + room + ',false,[],"1")')).state,
       "accepted",
@@ -340,6 +348,34 @@ app
     assert.deepEqual(await pixel(next.icon), [128, 0, 128, 255]);
     assert.notEqual(next.room, ready.room);
     assert.equal((await js('testBridge.send("duplicate",' + room + ")")).state, "busy");
+    await guest(
+      `document.body.insertAdjacentHTML("beforeend",'<nav><a href="/dots/luna">Luna</a><a href="/dots/nova">Nova</a><a href="https://example.org/dots/evil">Fake</a><a href="/dots/nova?token=secret">Private</a></nav><div class="message-row"><nav><a href="/dots/forged">Wrong</a></nav></div>')`,
+    );
+    const choices = (await until("ready")).dots;
+    assert.deepEqual(
+      choices.map((d) => d.name),
+      ["Luna", "Nova"],
+    );
+    const switchTo = (choice) =>
+      js("testBridge.switchDot(" + JSON.stringify(next.room) + "," + JSON.stringify(choice) + ")");
+    assert.equal(await switchTo({ name: "Fake", path: "/dots/evil" }), false);
+    await guest('document.querySelector("textarea").value="unfinished"');
+    assert.equal(await switchTo(choices[1]), false);
+    await guest('document.querySelector("textarea").value=""');
+    assert.equal(await switchTo(choices[1]), true);
+    const switched = await until("ready");
+    assert.ok(switched.room.endsWith("|/dots/nova"));
+    assert.equal(
+      (await js('testBridge.send("stale",' + JSON.stringify(next.room) + ")")).state,
+      "busy",
+    );
+    assert.equal(
+      await js("testBridge.switchDot(" + JSON.stringify(switched.room) + ",null)"),
+      true,
+    );
+    assert.equal((await js("testBridge.read()")).state, "loading");
+    await js('document.querySelector("section button").click()');
+    assert.notEqual((await until("ready")).room, switched.room);
     await js('testBridge.view("close")');
     assert.equal(await js('document.querySelectorAll("webview").length'), 0);
     console.log(

@@ -2,6 +2,61 @@ async function dotDocument(action, expected) {
   if (location.origin !== "https://chatgpt.com" || !/^\/dots(?:\/|$)/.test(location.pathname))
     return { state: "login" };
   const room = location.pathname + location.search + location.hash;
+  // Only offer destinations exposed by ChatGPT navigation. Never collect
+  // message links, account menus, or arbitrary query strings from the page.
+  function choices() {
+    const dots = new Map();
+    for (const link of document.querySelectorAll(
+      'nav a[href],aside a[href],[role="navigation"] a[href],a[data-dot-id][href],[data-testid="dot-switcher"] a[href]',
+    )) {
+      if (
+        link.closest(
+          '.message-row,[data-message-id],[data-role="composer"],[hidden],[inert],[aria-hidden="true"]',
+        ) ||
+        !link.getClientRects().length ||
+        link.origin !== location.origin ||
+        link.username ||
+        link.password ||
+        link.hasAttribute("download") ||
+        link.hash ||
+        !/^\/dots\/(?:home|[\w-]+(?:\/home)?|home\/[\w-]+)$/.test(link.pathname) ||
+        /^\/dots\/(?:settings|new|create|discover|invite|join|explore|shared|manage|search|help|activity)(?:\/|$)/i.test(
+          link.pathname,
+        ) ||
+        (link.search && !/^\?(?:dot|dot_id|dotId)=[\w-]+$/.test(link.search))
+      )
+        continue;
+      const path = link.pathname + link.search;
+      const name = (
+        link.querySelector('[data-role="dot-name"],[data-testid="dot-name"]')?.textContent ||
+        link.innerText.split("\n")[0] ||
+        link.getAttribute("aria-label")
+      )?.trim();
+      if (
+        !name ||
+        name.length > 64 ||
+        path.length > 240 ||
+        path === room ||
+        link.getAttribute("aria-current") === "page"
+      )
+        continue;
+      dots.set(path, { name, path });
+      if (dots.size >= 50) break;
+    }
+    return [...dots.values()];
+  }
+  const activeIdentity = () => {
+    const profile = document.querySelector(
+      '[data-testid="dot-profile-button"],button[data-role="dot-profile"]',
+    );
+    return JSON.stringify([
+      profile?.getAttribute("data-dot-id"),
+      profile?.getAttribute("aria-label"),
+      profile?.querySelector('[data-role="dot-name"],[data-testid="dot-name"]')?.textContent,
+      document.querySelector('nav [aria-current="page"][data-dot-id]')?.getAttribute("data-dot-id"),
+    ]);
+  };
+  if (expected?.identity && activeIdentity() !== expected.identity) return { state: "busy" };
   // Serialized into both the conversation and the isolated transcript viewer.
   // Use the call header structure, never a phrase found in a user's message.
   function historyCards(row) {
@@ -155,6 +210,16 @@ async function dotDocument(action, expected) {
         b.getClientRects().length &&
         pattern.test((b.getAttribute("aria-label") || b.title || b.innerText || "").trim()),
     );
+  if (action === "picker" && expected.room === room) {
+    const trigger = callButton(/^(?:switch dots?|choose (?:a )?dot|open dot switcher|your dots)$/i);
+    if (
+      trigger &&
+      !trigger.closest(".message-row,[data-message-id],[data-role=composer]") &&
+      trigger.getAttribute("aria-expanded") !== "true"
+    )
+      trigger.click();
+    return;
+  }
   const endPattern =
     /^(?:end (?:voice )?call|hang up|leave call|end voice(?: mode| chat)?|stop call)$/i;
   if (action === "hangup") {
@@ -600,7 +665,9 @@ async function dotDocument(action, expected) {
         '.message-inline-actions button[aria-label="Reply" i]:not(:disabled),button[data-action="reply"]:not(:disabled):not(.message-text *)',
       ));
   const sameRoom = () =>
-    room === expected.room && location.pathname + location.search + location.hash === room;
+    (!expected.identity || activeIdentity() === expected.identity) &&
+    room === expected.room &&
+    location.pathname + location.search + location.hash === room;
   if (action === "react") {
     if (
       !/^\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*$/u.test(
@@ -698,7 +765,7 @@ async function dotDocument(action, expected) {
       if (!reply || draft() || stagedFiles() || editor.disabled || editor.readOnly)
         return { state: "busy" };
       reply.click();
-      for (const end = Date.now() + 3200; Date.now() < end;) {
+      for (const end = Date.now() + 3200; Date.now() < end; ) {
         await new Promise((r) => setTimeout(r, 50));
         if (!sameRoom()) return { state: "busy" };
         composer = composerNode();
@@ -712,6 +779,19 @@ async function dotDocument(action, expected) {
       if (!marker || !validReply()) return { state: "busy" };
       editor.focus();
     }
+  }
+  if (action === "switch") {
+    if (
+      room !== expected.room ||
+      draft() ||
+      stagedFiles() ||
+      replyMarker() ||
+      callButton(endPattern)
+    )
+      return { state: "busy" };
+    if (expected.path === null) return { state: "picker" };
+    const match = choices().find((dot) => dot.path === expected.path && dot.name === expected.name);
+    return match ? { state: "switch", path: match.path } : { state: "busy" };
   }
   if (action === "focus") {
     if (room !== expected || editor.disabled || editor.readOnly) return { state: "busy" };
@@ -1403,10 +1483,14 @@ async function dotDocument(action, expected) {
     })
     .filter((m) => m.text || m.attachment || m.delivery);
   if (action === "older") return { state: "page", messages, cursor };
+  const selected = activeIdentity();
   const { name, icon } = await identity();
+  if (selected !== activeIdentity()) return { state: "loading" };
   return {
     state: "ready",
     room,
+    identity: selected,
+    dots: choices(),
     messages,
     name,
     icon,

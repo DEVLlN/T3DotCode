@@ -163,10 +163,13 @@ export function createDotBridge(preview, environmentId) {
       throw Error("T3 didn't provide a persistent browser profile.");
     const d = createGuest(config, home, "ChatGPT", () => {
       d.review = false;
+      d.picking = false;
+      d.started = Date.now();
       d.show(false);
     });
     primary = d;
     d.config = config;
+    d.session = crypto.randomUUID();
     d.key = crypto.randomUUID() + "|";
     d.button("Back", () => {
       if (d.ready && d.guest.canGoBack()) d.guest.goBack();
@@ -203,10 +206,13 @@ export function createDotBridge(preview, environmentId) {
   async function read() {
     const d = await ensure();
     if (!d || d !== primary) return unavailable;
+    if (d.picking) return loading;
+    const key = d.key;
     const pending = Date.now() - d.started > 18000 ? { state: "stalled" } : loading;
     if (d.error) return { state: "error" };
     if (!d.ready) return pending;
     if (!isDot(d.url)) {
+      d.session = undefined;
       if (d.last) {
         d.key = crypto.randomUUID() + "|";
         d.last = undefined;
@@ -234,10 +240,11 @@ export function createDotBridge(preview, environmentId) {
       "read",
       cached && cached.until > Date.now() ? { room: cached.room, cachedName: cached.name } : {},
     );
-    if (d !== primary) return loading;
+    if (d !== primary || d.key !== key || d.picking) return loading;
     if (result?.state !== "ready") {
       if (d.calling && d.last) return { ...d.last, calling: true };
       if (result?.state === "login") {
+        d.session = undefined;
         if (d.last) {
           d.key = crypto.randomUUID() + "|";
           d.last = undefined;
@@ -250,7 +257,10 @@ export function createDotBridge(preview, environmentId) {
       return pending;
     }
     if (origin + result.room !== d.url) return pending;
-    if (d.path !== result.room) {
+    if (d.last && (d.path !== result.room || d.last.identity !== result.identity)) {
+      d.key = crypto.randomUUID() + "|";
+      d.artwork = d.artworkCheck = undefined;
+
       closeViewer();
       clearExtras();
     }
@@ -280,7 +290,15 @@ export function createDotBridge(preview, environmentId) {
     const previous = d.last;
     if (d.visible && !d.review) d.show(false);
     if (!d.last) localStorage.setItem(sessionFlag, "yes");
-    d.last = { ...result, room: d.key + d.path, calling: !!d.calling, reviewingDraft: !!d.review };
+    d.session ??= crypto.randomUUID();
+    const dotKey = JSON.stringify([d.session, d.path, result.identity, result.name]);
+    d.last = {
+      ...result,
+      dotKey,
+      room: d.key + d.path,
+      calling: !!d.calling,
+      reviewingDraft: !!d.review,
+    };
     // Give the header two reads to paint. If it still has no artwork, try
     // the isolated profile once per identity without holding up messages.
     if (
@@ -318,7 +336,7 @@ export function createDotBridge(preview, environmentId) {
         if (
           v.ready &&
           v.url === origin + d.path &&
-          (reuse || (await execute(v, page, "check"))?.state === "ready")
+          (await execute(v, page, "check", { identity: d.last.identity }))?.state === "ready"
         ) {
           const opened = target
             ? await execute(v, page, "transcript", { room: d.path, ...target })
@@ -380,13 +398,21 @@ export function createDotBridge(preview, environmentId) {
         return { state: "stale" };
       const source = action === "file" && args.ref ? inspector : currentMessage ? d : archive;
       if (!source) return null;
-      const result = await execute(source, page, action, { ...args, room: d.path });
+      const result = await execute(source, page, action, {
+        ...args,
+        room: d.path,
+        identity: source === d ? d.last.identity : undefined,
+      });
       return valid() ? result : null;
     }
     if (action === "review" || action === "download") {
       const source = d.last.messages.some((m) => m.id === args.id) ? d : archive;
       if (!source) return null;
-      const ok = await execute(source, page, action, { ...args, room: d.path });
+      const ok = await execute(source, page, action, {
+        ...args,
+        room: d.path,
+        identity: source === d ? d.last.identity : undefined,
+      });
       if (!valid()) return null;
       if (action === "download") return ok === true ? { state: "requested" } : null;
       if (source === d) d.review = true;
@@ -453,7 +479,7 @@ export function createDotBridge(preview, environmentId) {
         if (
           v.ready &&
           v.url === origin + d.path &&
-          (reuse || (await execute(v, page, "check"))?.state === "ready")
+          (reuse || (await execute(v, page, "check", { identity: d.last.identity }))?.state === "ready")
         ) {
           const result = await execute(v, history ? page : workspace, action, {
             ...args,
@@ -501,6 +527,38 @@ export function createDotBridge(preview, environmentId) {
   const api = {
     tools,
     read,
+    async switchDot(room, choice) {
+      const d = current(room);
+      if (!d || sending || d.visible || d.calling || d.review || d.last.hasDraft) return false;
+      const result = await execute(d, page, "switch", {
+        room: d.path,
+        identity: d.last.identity,
+        path: choice?.path ?? null,
+        name: choice?.name,
+      });
+      if (
+        current(room) !== d ||
+        sending ||
+        d.calling ||
+        d.visible ||
+        !["picker", "switch"].includes(result?.state)
+      )
+        return false;
+      clearExtras();
+      closeViewer();
+      d.last = d.artwork = d.artworkCheck = undefined;
+      d.key = crypto.randomUUID() + "|";
+      d.started = Date.now();
+      if (result.state === "picker") {
+        d.picking = true;
+        d.show(true);
+        await execute(d, page, "picker", { room: d.path }).catch(() => {});
+      } else {
+        d.ready = false;
+        d.guest.src = origin + result.path;
+      }
+      return true;
+    },
     async view(action) {
       if (action === "hide") {
         park();
@@ -557,6 +615,7 @@ export function createDotBridge(preview, environmentId) {
         return (
           (await execute(d, page, files.length ? "files" : "write", {
             room: d.path,
+            identity: d.last.identity,
             replyId,
             text,
             files,
@@ -575,8 +634,13 @@ export function createDotBridge(preview, environmentId) {
       sending = true;
       try {
         return (
-          (await execute(d, page, "react", { room: d.path, id, emoji, remove })) === true &&
-          current(room) === d
+          (await execute(d, page, "react", {
+            room: d.path,
+            identity: d.last.identity,
+            id,
+            emoji,
+            remove,
+          })) === true && current(room) === d
         );
       } finally {
         sending = false;
@@ -614,7 +678,7 @@ export function createDotBridge(preview, environmentId) {
       }
       if (action === "computer") return openPanel(d);
       if (action === "call" && !d.calling) {
-        const result = await execute(d, page, "call", { room: d.path });
+        const result = await execute(d, page, "call", { room: d.path, identity: d.last.identity });
         d.calling = result?.state === "opened";
         return result || unavailable;
       }

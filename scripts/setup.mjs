@@ -28,6 +28,11 @@ import { kit, overlay } from "./overlay.mjs";
 import { detect, inspectApp, versionPattern } from "./detect.mjs";
 
 const releases = {
+  nightly6600: {
+    version: "0.1.18-nightly.20261222.6600",
+    commit: "a382090f2ed007cf861630b380e9dbc989076749",
+    sha: "a4acad501ebbe7a73be8f5378c5db8a1067fef15c47769bfb8a81b3aca067b10",
+  },
   nightly6587: {
     version: "0.1.18-nightly.20261221.6587",
     commit: "e6cb4d2b65827c6501f672e31905e6acb7667c6a",

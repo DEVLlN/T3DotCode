@@ -48,7 +48,7 @@ If your updater predates v1.6.3, run the latest setup once for the same app and 
 
 **Legacy source compatibility checks** are an alternative for installations without the in-app updater. With your approval, setup copies this add-on’s build scripts and interface source under `~/.t3dotcode/helpers`. It registers a per-user LaunchAgent on macOS or a limited, interactive Task Scheduler task on Windows. Every ten minutes while you’re signed in it inspects the selected T3 installation. It leaves T3’s own updater, projects, profile and settings alone. It never restarts the app.
 
-When T3 changes, the helper downloads and builds the corresponding official release source. This runs build code from future T3 releases with your user permissions. Only the three listed releases have pinned archive checksums. Other versions must resolve to their exact official release tag. Enable the helper only if you trust those updates. The helper does not pull new T3DotCode code from GitHub.
+When T3 changes, the helper downloads and builds the corresponding official release source. This runs build code from future T3 releases with your user permissions. The versions listed below have pinned archive checksums. Other versions must resolve to their exact official release tag. Enable the helper only if you trust those updates. The helper does not pull new T3DotCode code from GitHub.
 
 The helper compares the staged assets with the completed build and rechecks the installed version and running processes before switching. Quit T3 fully and allow up to ten minutes after the build completes. A previous interface stays in a sibling `Previous-…` folder for recovery. A missing tag, incompatible patch or build failure leaves the active folder in place. Failed automatic builds back off for an hour. If a T3 change prevents loading the previous build, use **View → Restore Bundled Frontend**.
 
@@ -127,7 +127,7 @@ A text draft without attachments can survive a window reload in session storage 
 | Nightly 0.1.17-nightly.20261216.6329 | Installed version detection and source patch check |
 | Windows | Launcher and discovery logic included. Simulated install layouts tested. Native Windows setup awaits verification. |
 
-The listed T3 releases and Nightlies 0.1.18-nightly.20261221.6574 and 0.1.18-nightly.20261221.6587 have pinned source checksums. Other released versions use their exact official GitHub tag and require compatible frontend code and build tools. Setup stops if the tag is missing or the changes cannot be applied cleanly. Custom forks may differ from their release tag. There is no automatic switch to a different T3 version.
+The listed T3 releases and Nightlies 0.1.18-nightly.20261221.6574, 0.1.18-nightly.20261221.6587 and 0.1.18-nightly.20261222.6600 have pinned source checksums. Other released versions use their exact official GitHub tag and require compatible frontend code and build tools. Setup stops if the tag is missing or the changes cannot be applied cleanly. Custom forks may differ from their release tag. There is no automatic switch to a different T3 version.
 
 For manual selection, pass a quoted path to the launcher, or use `--version 0.1.17` with your installed version. Use `--list` to inspect detected apps.
 

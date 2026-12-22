@@ -24,6 +24,8 @@ The launcher stores its runtime and versioned builds under `~/.t3dotcode` (Windo
 
 Open **Dot → … → Check for T3DotCode updates** to see your installed version. The sidebar also checks [GitHub Releases](https://github.com/DEVLlN/T3DotCode/releases) at startup and daily. It requests public release metadata without sending chats, credentials or the installed version. An **Update** badge beside Dot indicates a newer stable version.
 
+The update bar shows the download percentage when the local updater reports it. Older updaters show an animated bar. Verification and installation are separate steps.
+
 **Update and reload** downloads the matching interface and replaces the trusted folder after verification. Save your drafts first. T3 reloads its window while the app, servers and agents keep running. Choose **Install on quit** to stage the update and apply it on a normal quit, or **Later** to postpone the download for a day.
 
 The installer includes a per-user updater by default. It listens on localhost for the selected app and runs at sign-in through a macOS LaunchAgent or a limited interactive Windows scheduled task. It checks the requesting process and downloads only the selected stable release. If no exact package exists, the fallback runs verified release build scripts with your user permissions. Only enable updates if you trust the publisher. Choose **n** during setup for manual downloads instead.

@@ -23,7 +23,7 @@ const repo = "DEVLlN/T3DotCode";
 const stable = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 const base = join(homedir(), ".t3dotcode");
 
-async function prepare(tag, app, temp) {
+async function prepare(tag, app, temp, progress) {
   const metadata = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
     signal: AbortSignal.timeout(20000),
     redirect: "error",
@@ -32,8 +32,9 @@ async function prepare(tag, app, temp) {
   const release = await metadata.json();
   if (release.draft !== false || release.prerelease !== false || release.tag_name !== tag)
     throw Error("Release changed");
-  const packaged = await prebuilt(base, app.version, tag, release);
+  const packaged = await prebuilt(base, app.version, tag, release, progress);
   if (packaged) return packaged;
+  progress?.("building");
   const asset = release.assets.find((a) => a.name === "T3DotCode.tar.gz");
   if (!asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest) || asset.size > 10_000_000)
     throw Error("No verified release package");
@@ -109,7 +110,7 @@ export function activate(
   }
 }
 
-async function stage(path, tag) {
+async function stage(path, tag, progress) {
   const app = inspectApp(path);
   const live = installFolder(base, app);
   const old = installedVersion(live);
@@ -124,7 +125,7 @@ async function stage(path, tag) {
     throw Error("Installation changed");
   const temp = mkdtempSync(join(base, "release-"));
   try {
-    const target = await prepare(tag, app, temp);
+    const target = await prepare(tag, app, temp, progress);
     if (
       installedVersion(live)?.hash !== old.hash ||
       verifyBundle(live, { installed: true }) !== old.hash
@@ -191,8 +192,10 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
     if (stripped && Object.keys(req.headers).some((key) => key.startsWith("sec-fetch-")))
       return res.writeHead(403).end();
     const tag = req.headers["x-t3dotcode-update"];
-    if (!["GET", "OPTIONS"].includes(req.method) &&
-        (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag)))
+    if (
+      !["GET", "OPTIONS"].includes(req.method) &&
+      (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag))
+    )
       return res.writeHead(400).end();
     if (stripped || req.method === "POST") {
       try {
@@ -215,26 +218,42 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       return res.writeHead(200).end("T3DotCode");
     }
     if (busy) return res.writeHead(409).end();
+    if (req.url.endsWith("/restart") && ready?.tag !== tag) return res.writeHead(409).end();
+    // Stream only to clients that opt in. Older clients expect empty 202/204 responses.
+    const stream = req.headers.accept === "application/x-ndjson";
+    const progress = stream
+      ? (value) => {
+          if (!res.destroyed) res.write(JSON.stringify(value) + "\n");
+        }
+      : undefined;
+    const finish = (status) => {
+      if (!stream) return res.writeHead(status).end();
+      res.end(JSON.stringify({ status }) + "\n");
+    };
     busy = true;
     try {
+      if (stream) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        progress("preparing");
+      }
       if (req.url.endsWith("/prepare")) {
         if (ready?.tag !== tag) {
-          const next = await prepareUpdate(path, tag);
+          const next = await prepareUpdate(path, tag, progress);
           clear();
           ready = next;
           timer = setInterval(onQuit, 5000);
           timer.unref();
         }
-        return res.writeHead(202).end();
+        return finish(202);
       }
       // The original endpoint combines preparation and activation.
-      if (req.url.endsWith("/restart") && ready?.tag !== tag) return res.writeHead(409).end();
-      const update = ready?.tag === tag ? ready : await prepareUpdate(path, tag);
+      const update = ready?.tag === tag ? ready : await prepareUpdate(path, tag, progress);
+      progress?.("installing");
       if (!apply(update, () => !res.destroyed)) throw Error("Could not apply update");
       clear();
-      res.writeHead(204).end();
+      finish(204);
     } catch {
-      res.writeHead(500).end();
+      finish(500);
     } finally {
       busy = false;
     }

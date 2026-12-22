@@ -38,7 +38,7 @@ export async function pack(target, output) {
 }
 
 // Only an absent exact match permits a source build. Never fall back on a bad digest.
-export async function prebuilt(base, version, tag, release) {
+export async function prebuilt(base, version, tag, release, progress) {
   const name = packageName(version);
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw Error("Invalid add-on version");
   if (!release) {
@@ -67,24 +67,29 @@ export async function prebuilt(base, version, tag, release) {
   const temp = mkdtempSync(join(root, ".download-"));
   try {
     console.log("Downloading verified interface for T3 Code", version);
+    progress?.(0);
     const response = await fetch(`https://github.com/${repo}/releases/download/${tag}/${name}`, {
       signal: AbortSignal.timeout(180000),
     });
     if (!response.ok) throw Error("Frontend download failed");
     const bytes = Buffer.allocUnsafe(asset.size);
-    let received = 0,
+    let current = 0,
+      received = 0,
       reported = 0;
     for await (const chunk of response.body) {
       if (received + chunk.length > bytes.length) throw Error("Frontend exceeds expected size");
       bytes.set(chunk, received);
       received += chunk.length;
       const percent = Math.floor((100 * received) / bytes.length);
+      if (percent !== current) progress?.(percent);
+      current = percent;
       if (percent >= reported + 5 || percent === 100) {
         console.log("Downloading interface: " + percent + "%");
         reported = percent;
       }
     }
     if (received !== bytes.length) throw Error("Incomplete frontend download");
+    progress?.("verifying");
     console.log("Checking and unpacking interface…");
     if ("sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest)
       throw Error("Frontend checksum mismatch");

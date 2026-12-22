@@ -214,12 +214,13 @@ test("desktop discovery accepts stripped headers only from the selected T3 app",
   t.after(() => server.close());
   await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
   const url = "http://127.0.0.1:" + server.address().port + "/" + installKey(app.path);
-  const probe = (headers = {}) => new Promise((resolve, reject) =>
-    get(url, { headers }, (res) => {
-      res.resume();
-      resolve(res.statusCode);
-    }).on("error", reject),
-  );
+  const probe = (headers = {}) =>
+    new Promise((resolve, reject) =>
+      get(url, { headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject),
+    );
   assert.equal(await probe(), 403);
   owned = true;
   assert.equal(await probe(), 200);
@@ -361,4 +362,49 @@ test("live reload requires a connected client and replaces the watched folder wi
     true,
   );
   assert.equal(installedVersion(live).build, "next");
+});
+
+test("update progress streams before completion and fails closed on an interrupted download", async (t) => {
+  const { restartServer } = await import("../scripts/restart.mjs");
+  const { updateStatus } = await import("../web/dotUpdateProgress.ts");
+  const { app } = fixture(t);
+  const gate = Promise.withResolvers();
+  const server = restartServer(
+    app.path,
+    async (_, tag, report) => {
+      report(37);
+      await gate.promise;
+      report(100);
+      report("verifying");
+      return { tag };
+    },
+    () => true,
+    () => true,
+  );
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const { installKey } = await import("../scripts/updates.mjs");
+  const url = "http://127.0.0.1:" + server.address().port + "/" + installKey(app.path);
+  const response = await fetch(url, {
+    method: "POST",
+    signal: AbortSignal.timeout(5000),
+    headers: {
+      origin: "t3code://app",
+      Accept: "application/x-ndjson",
+      "X-T3DotCode-Update": "v1.6.2",
+    },
+  });
+  const stages = [];
+  const status = await updateStatus(response, (event) => {
+    stages.push(event);
+    if (event === 37) gate.resolve();
+  });
+  assert.equal(status, 204);
+  assert.deepEqual(stages, ["preparing", 37, 100, "verifying", "installing"]);
+  const incomplete = new Response("100\n", { headers: { "Content-Type": "application/x-ndjson" } });
+  await assert.rejects(
+    updateStatus(incomplete, () => {}),
+    /connection lost/,
+  );
+  assert.equal(await updateStatus(new Response(null, { status: 202 }), () => {}), 202);
 });

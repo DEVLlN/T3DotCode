@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-export const dotVersion = "1.6.2";
+export const dotVersion = "1.6.3";
 const repo = "DEVLlN/T3DotCode";
 const day = 86_400_000;
 const reminder = "t3dotcode.remind";
@@ -125,14 +125,19 @@ export function DotUpdateBadge() {
 
 // Only the installed desktop folder has an installation marker. Standalone
 // builds and clients without the opt-in helper use the download instead.
-async function restartEndpoint() {
+async function helperUrl() {
   if (!isElectron || location.protocol !== "t3code:") return;
   const marker = await fetch("/.t3dotcode.json", { cache: "no-store" });
   if (!marker.ok) return;
   const { install } = await marker.json();
   if (typeof install !== "string" || !/^[a-f0-9]{20}$/.test(install)) return;
   const port = 49152 + (parseInt(install.slice(0, 4), 16) % 16384);
-  const url = `http://127.0.0.1:${port}/${install}`;
+  return `http://127.0.0.1:${port}/${install}`;
+}
+
+async function restartEndpoint() {
+  const url = await helperUrl();
+  if (!url) return;
   const response = await fetch(url, {
     credentials: "omit",
     redirect: "error",
@@ -144,6 +149,76 @@ async function restartEndpoint() {
       reload: response.headers.get("X-T3DotCode-Reload") === "1",
       stage: response.headers.get("X-T3DotCode-Stage"),
     };
+}
+
+// The build version is baked in, so an old window cannot acknowledge files
+// that have just replaced its own on disk.
+const builtFor = "__T3DOT_BUILD_VERSION__";
+export function useDotCompatibility() {
+  useEffect(() => {
+    const desktop = window.desktopBridge;
+    if (!isElectron || !desktop?.getUpdateState || location.protocol !== "t3code:") return;
+    const controller = new AbortController();
+    const startup = new AbortController();
+    const protectWork = () => startup.abort();
+    if (performance.now() > 15000 || navigator.userActivation?.hasBeenActive) protectWork();
+    window.addEventListener("pointerdown", protectWork, true);
+    window.addEventListener("keydown", protectWork, true);
+    const url = helperUrl().catch(() => undefined);
+    async function notify(action: "healthy" | "startup" | "prefetch", version: string) {
+      const endpoint = await url;
+      if (!endpoint) return;
+      const signal = action === "startup" ? startup.signal : controller.signal;
+      const response = await fetch(endpoint + "/" + action + "/" + encodeURIComponent(version), {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        headers: { "X-T3DotCode-Update": "v" + dotVersion },
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(action === "healthy" ? 10000 : 210000),
+        ]),
+      });
+      if (!response.ok) throw Error("Compatibility check unavailable");
+      if (response.status === 201 && !signal.aborted)
+        window.setTimeout(() => {
+          if (!signal.aborted) window.location.reload();
+        }, 2000);
+    }
+    let lastDownload: string | undefined;
+    function prefetch(state: { downloadedVersion: string | null }) {
+      if (!state.downloadedVersion || state.downloadedVersion === lastDownload) return;
+      lastDownload = state.downloadedVersion;
+      void notify("prefetch", lastDownload).catch(() => {});
+    }
+    const unsubscribe = desktop.onUpdateState?.(prefetch);
+    void desktop
+      .getUpdateState()
+      .then(async (state) => {
+        if (state.currentVersion === builtFor) {
+          // The per-user service may still be starting after sign-in.
+          for (let attempt = 0; attempt < 4 && !controller.signal.aborted; attempt++) {
+            try {
+              await notify("healthy", builtFor);
+              break;
+            } catch {
+              if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 12000));
+            }
+          }
+        } else if (!startup.signal.aborted) {
+          await notify("startup", state.currentVersion);
+        }
+        prefetch(state);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+      startup.abort();
+      unsubscribe?.();
+      window.removeEventListener("pointerdown", protectWork, true);
+      window.removeEventListener("keydown", protectWork, true);
+    };
+  }, []);
 }
 
 export function DotUpdates({ onClose, refresh }: { onClose: () => void; refresh?: boolean }) {

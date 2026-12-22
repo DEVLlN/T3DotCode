@@ -38,6 +38,7 @@ export function overlay(root, version) {
       { recursive: true },
     );
   }
+  edit(join(web, "components/DotUpdates.tsx"), "__T3DOT_BUILD_VERSION__", version);
   const chrome = join(web, "components/sidebar/SidebarChrome.tsx");
   edit(chrome, 'import { T3Wordmark } from "../T3Wordmark";', "");
   edit(

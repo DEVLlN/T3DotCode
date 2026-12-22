@@ -215,7 +215,8 @@ async function setup() {
             version: candidate.version,
             existing: !!installedVersion(installFolder(base, candidate)),
             helper:
-              existsSync(join(base, "restart", key, "config.json")) ||
+              (existsSync(join(base, "restart", key, "config.json")) &&
+                existsSync(join(base, "restart", key, "scripts", "compatibility.mjs"))) ||
               existsSync(join(base, "helpers", key, "follow.json")),
           }),
       );
@@ -253,21 +254,26 @@ async function setup() {
     if (installedVersion(live) && isRunning(app))
       throw Error("Save your work and quit the selected T3 Code app before updating.");
     if (win) repairWindowsTask(base, app);
-    if (process.env.T3DOT_UPDATER === "yes") updater = "install";
+    if (process.env.T3DOT_UPDATER === "yes")
+      updater = existsSync(join(base, "restart", installKey(app.path), "config.json"))
+        ? "upgrade"
+        : "install";
   }
   if (app && interactive) {
     if (win) repairWindowsTask(base, app);
     const helper = join(base, "restart", installKey(app.path));
     const enabled = existsSync(join(helper, "config.json"));
     if (
-      (!enabled || JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).reload !== true) &&
+      (!enabled ||
+        !existsSync(join(helper, "scripts", "compatibility.mjs")) ||
+        JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).reload !== true) &&
       !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
     ) {
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = await prompt.question(
           enabled
-            ? "Upgrade the in-app updater for live reload? [Y/n] "
+            ? "Upgrade the updater to match T3 releases automatically? [Y/n] "
             : "Install with in-app updates? Runs a local helper at sign-in for updates you select. [Y/n] ",
         );
         if (/^(y(es)?)?$/i.test(answer.trim())) {

@@ -408,3 +408,50 @@ test("update progress streams before completion and fails closed on an interrupt
   );
   assert.equal(await updateStatus(new Response(null, { status: 202 }), () => {}), 202);
 });
+
+test("T3 compatibility stages ahead, confirms startup, and rolls back a failed boot once", async (t) => {
+  const { compatibility } = await import("../scripts/compatibility.mjs");
+  const { args, app, base, make } = fixture(t);
+  const mark = (dir, version) => {
+    writeFileSync(join(dir, ".dot-version"), "v1.6.3");
+    writeFileSync(join(dir, ".t3-version"), version);
+    return dir;
+  };
+  mark(args.target, app.version);
+  const { live } = publish(args);
+  let time = 0,
+    downloads = 0;
+  const options = {
+    inspect: () => ({ ...app }),
+    running: () => true,
+    now: () => time,
+    download: async (_, version, tag) => {
+      assert.equal(tag, "v1.6.3");
+      downloads++;
+      return version === "0.1.20" ? undefined : mark(make(version), version);
+    },
+  };
+  const check = compatibility(base, app.path, options);
+  await check("prefetch", "0.1.18");
+  assert.equal(installedVersion(live).version, "0.1.17");
+  assert.equal(await check("startup", "0.1.18", () => true), false);
+  app.version = "0.1.18";
+  assert.equal(await check("startup", app.version, () => false), false);
+  assert.equal(await check("startup", app.version, () => true), true);
+  assert.equal(downloads, 1);
+  await check("healthy", app.version);
+  assert.equal(installedVersion(live).version, "0.1.18");
+  app.version = "0.1.19";
+  await check("startup", app.version, () => true);
+  const restarted = compatibility(base, app.path, options);
+  await restarted("healthy", "0.1.18");
+  await restarted();
+  time += 91000;
+  await restarted();
+  assert.equal(installedVersion(live).version, "0.1.18");
+  assert.equal(await restarted("startup", app.version, () => true), false);
+  app.version = "0.1.20";
+  assert.equal(await restarted("startup", app.version, () => true), false);
+  assert.equal(installedVersion(live).version, "0.1.18");
+  assert.equal(downloads, 3);
+});

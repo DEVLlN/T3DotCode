@@ -127,6 +127,7 @@ export function publish({
   inspect = inspectApp,
   adoptHash,
   beforeSwitch,
+  beforeReplace,
   reload,
 }) {
   const parent = dirname(live),
@@ -184,7 +185,10 @@ export function publish({
       )
         throw Error("Frontend changed or disconnected");
     } else if (exists && running(app)) return { live, state: "pending" };
-    if (exists) renameSync(live, backup);
+    if (exists) {
+      beforeReplace?.(backup);
+      renameSync(live, backup);
+    }
     try {
       renameSync(stage, live);
       if (verifyBundle(live, { installed: true }) !== hash || installedVersion(live)?.hash !== hash)

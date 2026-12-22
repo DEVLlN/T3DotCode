@@ -1,5 +1,5 @@
 import { DotPalette } from "./DotPalette";
-import { DotUpdates } from "./DotUpdates";
+import { DotUpdates, useDotCompatibility } from "./DotUpdates";
 import { DotApproval } from "./DotApproval";
 import type { PanelResult } from "./DotPanel";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -221,6 +221,7 @@ declare global {
 }
 
 export function DotConversation() {
+  useDotCompatibility();
   const gt = useGT();
   const full = useLocation({ select: (l) => l.pathname === "/dot" });
   const navigate = useNavigate();

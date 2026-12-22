@@ -40,7 +40,13 @@ To disable it, run `./T3DotCode.command --disable-restart "/Applications/T3 Code
 
 Choose the installed **app** during setup to get a permanent frontend folder for that installation. Stable and Nightly use separate paths. Trust that folder once. If you used an older version-numbered folder, run setup again and select the new permanent folder once. A version entered by hand creates a standalone build without tracking an app.
 
-**Automatic checks are optional.** With your approval, setup copies this add-on’s build scripts and interface source under `~/.t3dotcode/helpers`. It registers a per-user LaunchAgent on macOS or a limited, interactive Task Scheduler task on Windows. Every ten minutes while you’re signed in it inspects the selected T3 installation. It leaves T3’s own updater, projects, profile and settings alone. It never restarts the app.
+With the **v1.6.3 or newer updater**, T3DotCode checks for a matching interface when T3 downloads an update. It verifies an exact package for your installed Dot release, waits until the new T3 version is installed, then switches at startup or while T3 is closed. If you start working during the download, the switch can wait until you quit. No matching package means the current frontend stays in place. Automatic matching never runs a source build or upgrades Dot on its own.
+
+The helper keeps the previous frontend and watches for the new interface to report a successful launch. After about 90 seconds of running without confirmation, it restores the verified backup and stops retrying that failed combination. If T3 cannot load either version, choose **View → Restore Bundled Frontend**.
+
+If your updater predates v1.6.3, run the latest setup once for the same app and choose the updater upgrade. Updating the frontend alone does not replace the local helper.
+
+**Legacy source compatibility checks** are an alternative for installations without the in-app updater. With your approval, setup copies this add-on’s build scripts and interface source under `~/.t3dotcode/helpers`. It registers a per-user LaunchAgent on macOS or a limited, interactive Task Scheduler task on Windows. Every ten minutes while you’re signed in it inspects the selected T3 installation. It leaves T3’s own updater, projects, profile and settings alone. It never restarts the app.
 
 When T3 changes, the helper downloads and builds the corresponding official release source. This runs build code from future T3 releases with your user permissions. Only the three listed releases have pinned archive checksums. Other versions must resolve to their exact official release tag. Enable the helper only if you trust those updates. The helper does not pull new T3DotCode code from GitHub.
 

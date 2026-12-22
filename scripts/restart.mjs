@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { compatibility } from "./compatibility.mjs";
 import { prebuilt } from "./prebuilt.mjs";
 import { inspectApp } from "./detect.mjs";
 import {
@@ -158,7 +159,13 @@ export function applyPrepared(prepared, connected, running = isRunning, inspect 
   return result.state === "installed";
 }
 
-export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply = applyPrepared) {
+export function restartServer(
+  path,
+  prepareUpdate = stage,
+  owns = fromApp,
+  apply = applyPrepared,
+  reconcile = compatibility(base, path),
+) {
   const key = installKey(path);
   const port = 49152 + (parseInt(key.slice(0, 4), 16) % 16384);
   const origin = "t3code://app";
@@ -178,11 +185,30 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       clear();
     }
   }
+  let checking;
+  async function checkCompatibility(...args) {
+    if (checking) await checking.catch(() => {});
+    if (busy || ready || checking) return false;
+    checking = reconcile(...args);
+    try {
+      return await checking;
+    } finally {
+      checking = undefined;
+    }
+  }
+  const interval = setInterval(() => {
+    if (!checking) void checkCompatibility().catch(() => {});
+  }, 15000);
+  interval.unref();
   const server = createServer(async (req, res) => {
+    const match = req.url.match(
+      /^\/([a-f0-9]{20})\/(prefetch|startup|healthy)\/([0-9a-z.-]{1,64})$/,
+    );
+    const compat = match?.[1] === key;
     if (
       req.headers.host !== "127.0.0.1:" + port ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
-      !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url)
+      (!compat && !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url))
     )
       return res.writeHead(403).end();
     // Production T3 strips its own Origin and Sec-Fetch-* together. Require
@@ -216,6 +242,19 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       res.setHeader("X-T3DotCode-Reload", "1");
       res.setHeader("X-T3DotCode-Stage", ready?.tag ?? "available");
       return res.writeHead(200).end("T3DotCode");
+    }
+    if (compat) {
+      if (busy || ready) return res.writeHead(409).end();
+      try {
+        const changed = await checkCompatibility(
+          match[2],
+          match[3],
+          () => !busy && !ready && !res.destroyed,
+        );
+        return res.writeHead(changed ? 201 : 204).end();
+      } catch {
+        return res.writeHead(503).end();
+      }
     }
     if (busy) return res.writeHead(409).end();
     if (req.url.endsWith("/restart") && ready?.tag !== tag) return res.writeHead(409).end();
@@ -258,7 +297,10 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       busy = false;
     }
   });
-  server.on("close", clear);
+  server.on("close", () => {
+    clearInterval(interval);
+    clear();
+  });
   return server.listen(port, "127.0.0.1");
 }
 

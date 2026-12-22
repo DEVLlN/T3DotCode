@@ -180,10 +180,27 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
   const server = createServer(async (req, res) => {
     if (
       req.headers.host !== "127.0.0.1:" + port ||
-      req.headers.origin !== origin ||
+      (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url)
     )
       return res.writeHead(403).end();
+    // Production T3 strips its own Origin and Sec-Fetch-* together. Require
+    // the exact app socket even for discovery in that case. A browser's
+    // foreign or opaque Origin must never be treated as the desktop.
+    const stripped = req.headers.origin === undefined;
+    if (stripped && Object.keys(req.headers).some((key) => key.startsWith("sec-fetch-")))
+      return res.writeHead(403).end();
+    const tag = req.headers["x-t3dotcode-update"];
+    if (!["GET", "OPTIONS"].includes(req.method) &&
+        (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag)))
+      return res.writeHead(400).end();
+    if (stripped || req.method === "POST") {
+      try {
+        if (!owns(req.socket, { path })) return res.writeHead(403).end();
+      } catch {
+        return res.writeHead(403).end();
+      }
+    }
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Cache-Control", "no-store");
     if (req.method === "OPTIONS") {
@@ -197,13 +214,9 @@ export function restartServer(path, prepareUpdate = stage, owns = fromApp, apply
       res.setHeader("X-T3DotCode-Stage", ready?.tag ?? "available");
       return res.writeHead(200).end("T3DotCode");
     }
-    const tag = req.headers["x-t3dotcode-update"];
-    if (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag))
-      return res.writeHead(400).end();
     if (busy) return res.writeHead(409).end();
     busy = true;
     try {
-      if (!owns(req.socket, { path })) return res.writeHead(403).end();
       if (req.url.endsWith("/prepare")) {
         if (ready?.tag !== tag) {
           const next = await prepareUpdate(path, tag);

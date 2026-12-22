@@ -204,6 +204,30 @@ test("restart prepares the whole replacement before quitting, then reopens the v
   assert.equal(installedVersion(result.backup).build, app.version);
 });
 
+test("desktop discovery accepts stripped headers only from the selected T3 app", async (t) => {
+  const { restartServer } = await import("../scripts/restart.mjs");
+  const { installKey } = await import("../scripts/updates.mjs");
+  const { get } = await import("node:http");
+  const { app } = fixture(t);
+  let owned = false;
+  const server = restartServer(app.path, undefined, () => owned);
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const url = "http://127.0.0.1:" + server.address().port + "/" + installKey(app.path);
+  const probe = (headers = {}) => new Promise((resolve, reject) =>
+    get(url, { headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on("error", reject),
+  );
+  assert.equal(await probe(), 403);
+  owned = true;
+  assert.equal(await probe(), 200);
+  assert.equal(await probe({ "sec-fetch-mode": "cors" }), 403);
+  assert.equal(await probe({ origin: "null" }), 403);
+  assert.equal(await probe({ origin: "https://example.org" }), 403);
+});
+
 test("restart refuses a foreign browser, unknown process and malformed version", async (t) => {
   const { restartServer } = await import("../scripts/restart.mjs");
   const { installKey } = await import("../scripts/updates.mjs");

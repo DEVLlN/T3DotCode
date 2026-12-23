@@ -73,7 +73,7 @@ You need a ChatGPT account with access to Dot. T3's model-provider sign-in and t
 
 When ChatGPT lists multiple Dots, open the arrow to the left of your Dot in the sidebar. Select a name to switch, use the pin beside each name to keep it visible, or choose **Pin all**. With no pins the sidebar follows the active Dot. Pins are saved on this device.
 
-To edit the active Dot, select its name under the portrait and choose **Customize Dot**. Save changes in ChatGPT’s editor inside T3, then close the view. If ChatGPT opens the profile instead, use its customization controls when available. Switch Dots first to edit a different one. Eye tracking works on the default face and compatible light faces with two dark eyes. Other artwork stays still.
+To edit the active Dot, select its name under the portrait and choose **Customize Dot**. Save changes in ChatGPT’s editor inside T3, then close the view. If ChatGPT opens the profile instead, use its customization controls when available. Switch Dots first to edit a different one. The portrait follows your pointer when T3 can separate both eyes from the artwork. It supports light and dark faces, including some designs with glasses. Reduced motion keeps the eyes still.
 
 You can also select your Dot’s name in the chat header to switch Dots. If yours isn’t listed, select **Choose in ChatGPT**, switch there and close the ChatGPT view. Text drafts stay separate when switching between identified Dots in the same session. Finish replies, remove files and stop recordings before switching. For a manual switch in ChatGPT, finish any draft first.
 

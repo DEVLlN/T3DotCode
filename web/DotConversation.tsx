@@ -1,3 +1,4 @@
+import { DotPortrait } from "./DotPortrait";
 import { DotPalette } from "./DotPalette";
 import { DotUpdates, useDotCompatibility } from "./DotUpdates";
 import { DotApproval } from "./DotApproval";
@@ -37,7 +38,7 @@ import {
   Volume2,
   VolumeX,
   SlidersHorizontal,
-  ChevronDown,
+  ChevronRight,
   Maximize2,
   PanelRightOpen,
   Ellipsis,
@@ -966,46 +967,7 @@ export function DotConversation() {
         }
       >
         {full && <SidebarTrigger />}
-        {ready && direct && bridge?.tools ? (
-          <button
-            type="button"
-            className="flex size-6 shrink-0 rounded-full [-webkit-app-region:no-drag]"
-            aria-label="Open Dot activity"
-            title="Activity"
-            onClick={() => setWorkspace("Activity")}
-          >
-            <DotIcon className="size-6 shrink-0" />
-          </button>
-        ) : (
-          <DotIcon className="size-6 shrink-0" />
-        )}
-        <h1 className="min-w-14 flex-1 truncate text-sm font-semibold">
-          {ready && bridge?.switchDot ? (
-            <Menu>
-              <MenuTrigger
-                aria-label={gt`Switch Dot`}
-                title={gt`Switch Dot`}
-                className="flex max-w-full items-center gap-1 rounded-md hover:bg-accent px-1 py-1 [-webkit-app-region:no-drag]"
-              >
-                <span className="truncate">{snapshot.name || name || gt`ChatGPT Dot`}</span>
-                <ChevronDown className="size-3.5 shrink-0" />
-              </MenuTrigger>
-              <MenuPopup align="start" width="content">
-                {snapshot.dots?.map((dot) => (
-                  <MenuItem key={dot.path} onClick={() => void chooseDot(dot)}>
-                    {dot.name}
-                  </MenuItem>
-                ))}
-                <MenuItem onClick={() => void chooseDot(null)}>
-                  <T>Choose in ChatGPT</T>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          ) : (
-            name || gt`ChatGPT Dot`
-          )}
-        </h1>
-        <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
           {direct && ready && bridge?.control && (
             <Button
               variant="ghost"
@@ -1158,6 +1120,49 @@ export function DotConversation() {
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
+        {snapshot.state === "ready" && (
+          <div className="flex shrink-0 flex-col items-center px-5 pt-3 pb-1">
+            {direct && bridge?.tools ? (
+              <button
+                type="button"
+                className="rounded-full focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label="Open Dot activity"
+                title="Activity"
+                onClick={() => setWorkspace("Activity")}
+              >
+                <DotPortrait />
+              </button>
+            ) : (
+              <DotPortrait />
+            )}
+            <h1 className="max-w-full truncate text-sm font-semibold">
+              {ready && bridge?.switchDot ? (
+                <Menu>
+                  <MenuTrigger
+                    aria-label={gt`Switch Dot`}
+                    title={gt`Switch Dot`}
+                    className="flex max-w-full items-center gap-0.5 rounded-full border border-border/60 py-1 pl-2.5 pr-1.5 hover:bg-accent"
+                  >
+                    <span className="truncate">{snapshot.name || name || gt`ChatGPT Dot`}</span>
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  </MenuTrigger>
+                  <MenuPopup align="center" width="content">
+                    {snapshot.dots?.map((dot) => (
+                      <MenuItem key={dot.path} onClick={() => void chooseDot(dot)}>
+                        {dot.name}
+                      </MenuItem>
+                    ))}
+                    <MenuItem onClick={() => void chooseDot(null)}>
+                      <T>Choose in ChatGPT</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : (
+                name || gt`ChatGPT Dot`
+              )}
+            </h1>
+          </div>
+        )}
         <div
           ref={feed}
           inert={!!snapshot.refreshing}
@@ -1377,7 +1382,6 @@ export function DotConversation() {
                 })
               ) : (
                 <div className="m-auto flex flex-col items-center gap-3 text-sm text-muted-foreground">
-                  <DotIcon className="size-12" />
                   <T>No messages loaded yet.</T>
                 </div>
               )

@@ -59,8 +59,13 @@ export function DotIcon({ className }: { className: string }) {
       <svg aria-hidden="true" className={className} viewBox="0 0 36 36">
         <rect x="1" y="7" width="34" height="23" rx="11.5" fill="var(--color-slate-300)" />
         <rect x="1.5" y="6" width="33" height="21" rx="10.5" fill="var(--color-zinc-50)" />
-        <ellipse cx="14" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
-        <ellipse cx="22" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
+        <g
+          className="motion-safe:transition-transform motion-safe:duration-100"
+          style={{ transform: "var(--gaze, none)" }}
+        >
+          <ellipse cx="14" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
+          <ellipse cx="22" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
+        </g>
       </svg>
     );
   return (

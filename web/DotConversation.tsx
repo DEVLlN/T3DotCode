@@ -37,7 +37,6 @@ import {
   Volume2,
   VolumeX,
   SlidersHorizontal,
-  Network,
   ChevronDown,
   Maximize2,
   PanelRightOpen,
@@ -962,8 +961,8 @@ export function DotConversation() {
         electron={isElectron}
         className={
           full
-            ? "@container gap-2 border-b border-border/50"
-            : "@container gap-1 border-b border-border/50 pl-3! pr-2"
+            ? "gap-2 border-b border-border/50"
+            : "gap-1 border-b border-border/50 pl-3! pr-2"
         }
       >
         {full && <SidebarTrigger />}
@@ -1007,20 +1006,6 @@ export function DotConversation() {
           )}
         </h1>
         <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground [-webkit-app-region:no-drag]">
-          {direct && ready && (
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={gt`Connect T3`}
-              title={gt`Connect T3`}
-              onClick={() => setShowEnvironments(true)}
-            >
-              <Network />
-              <span className="hidden @min-[390px]:inline">
-                <T>Connect T3</T>
-              </span>
-            </Button>
-          )}
           {direct && ready && bridge?.control && (
             <Button
               variant="ghost"
@@ -1077,6 +1062,7 @@ export function DotConversation() {
               </MenuPopup>
             </Menu>
           )}
+          {direct && <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />}
           {full ? (
             <Button
               variant="ghost"

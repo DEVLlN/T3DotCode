@@ -44,7 +44,8 @@ it("targets the selected server for setup and editable requests without sending 
       </RegistryContext.Provider>,
     );
     const open = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "Connect T3" }));
+      await userEvent.click(screen.getByRole("button", { name: "Dot options" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "T3 environments" }));
       await expect
         .element(page.getByRole("dialog", { name: "Connect Dot to T3 Code" }))
         .toBeVisible();
@@ -52,6 +53,7 @@ it("targets the selected server for setup and editable requests without sending 
     await userEvent.click(screen.getByRole("button", { name: "ChatGPT Dot", exact: true }));
     const box = screen.getByRole("textbox", { name: "Message Dot" });
     await expect.element(box).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Connect T3" })).not.toBeInTheDocument();
     await open();
     await userEvent.click(page.getByRole("button", { name: "Check all online devices" }));
     expect((box.element() as HTMLTextAreaElement).value).toMatch(/alpha-123.*beta-456/);

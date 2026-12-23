@@ -115,10 +115,18 @@ it("opens directly in Nightly by default without contacting Chrome", async () =>
       .getByRole("button", { name: "Send to Dot" })
       .element()
       .getBoundingClientRect();
-    expect(editor.bottom).toBeLessThanOrEqual(attach.top);
-    expect(Math.abs(attach.left - editor.left)).toBeLessThan(16);
-    expect(Math.abs(sendButton.right - editor.right)).toBeLessThan(16);
-    expect(editor.width).toBeGreaterThan(240);
+    if (box.element().closest("section")!.clientWidth < 360) {
+      expect(editor.bottom).toBeLessThanOrEqual(attach.top);
+      expect(editor.bottom).toBeLessThanOrEqual(sendButton.top);
+    } else {
+      expect(attach.right).toBeLessThanOrEqual(editor.left);
+      expect(editor.right).toBeLessThanOrEqual(sendButton.left);
+    }
+    expect(editor.width).toBeGreaterThan(120);
+    await box.fill("One\nTwo\nThree");
+    expect(box.element().getBoundingClientRect().height).toBeGreaterThan(editor.height);
+    await box.fill("");
+    expect(box.element().getBoundingClientRect().height).toBe(editor.height);
     const host = box.element().closest<HTMLElement>('[data-slot="composer-host"]')!;
     expect(host.textContent).not.toContain("Comet");
     await expect.element(box).toHaveAttribute("placeholder", "Message");
@@ -826,6 +834,7 @@ it("keeps the exact reply target through docking and leaves a draft alone when r
     await expect.element(box).toBeVisible();
     await box.fill("My reply");
     const reply = screen.getByRole("button", { name: "Reply to message" }).nth(1);
+    await userEvent.hover(screen.getByText("Same message").nth(1));
     await userEvent.click(reply);
     await expect.element(box).toHaveFocus();
     await expect.element(screen.getByText("Replying to Comet")).toBeVisible();
@@ -834,10 +843,12 @@ it("keeps the exact reply target through docking and leaves a draft alone when r
       .element(screen.getByRole("button", { name: "Cancel reply" }))
       .not.toBeInTheDocument();
     await expect.element(box).toHaveValue("My reply");
+    await userEvent.hover(screen.getByText("Same message").first());
     await userEvent.click(screen.getByRole("button", { name: "Choose a reaction" }).first());
     await userEvent.click(screen.getByRole("button", { name: "React with 👍" }));
     expect(react).toHaveBeenCalledExactlyOnceWith("local-room", "first", "👍", false);
     expect(send).not.toHaveBeenCalled();
+    await userEvent.hover(screen.getByText("Same message").nth(1));
     await userEvent.click(reply);
     await act(async () => {
       await screen.router!.navigate({ href: "/example/thread" });

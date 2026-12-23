@@ -1,4 +1,5 @@
 import "./dotBridge.js";
+import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 export type DotProfile = { name?: string; icon?: string };
@@ -81,6 +82,43 @@ export function DotIcon({ className }: { className: string }) {
 
 // Only live ChatGPT navigation can supply switch destinations. Pins are preferences.
 export type DotChoice = { name: string; path: string; icon?: string; unread?: number };
+export function DotChoiceLabel({
+  dot,
+  current = false,
+  unread = dot.unread ?? 0,
+}: {
+  dot: DotChoice;
+  current?: boolean;
+  unread?: number;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      {current ? (
+        <DotIcon className="size-5 shrink-0" />
+      ) : dot.icon ? (
+        <img className="size-5 shrink-0 object-contain" src={dot.icon} alt="" />
+      ) : (
+        <span
+          aria-hidden
+          className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground"
+        >
+          {Array.from(dot.name)[0]}
+        </span>
+      )}
+      <span className="max-w-48 truncate">{dot.name}</span>
+      {unread > 0 && (
+        <span
+          className="ml-auto shrink-0 rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+          aria-label={gt`${unread} unread Dot messages`}
+        >
+          {unread}
+        </span>
+      )}
+    </>
+  );
+}
+
 let directory: DotChoice[] = [];
 export function updateDotDirectory(value?: {
   name?: string;

@@ -21,6 +21,7 @@ import { DotAttachmentCard } from "./DotAttachments";
 import { DotComputerPreview } from "./DotComputerPreview";
 import { DotComposer } from "./DotComposer";
 import {
+  DotChoiceLabel,
   DotIcon,
   clearDotProfile,
   updateDotProfile,
@@ -38,6 +39,7 @@ import {
   Volume2,
   VolumeX,
   SlidersHorizontal,
+  ArrowDown,
   ChevronRight,
   LoaderCircle,
   Maximize2,
@@ -47,7 +49,16 @@ import {
   Reply,
   Monitor,
 } from "lucide-react";
-import { Fragment, lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { isElectron } from "~/env";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -195,14 +206,7 @@ declare global {
       >;
       control?: (
         action:
-          | "silence"
-          | "listen"
-          | "hangup"
-          | "call"
-          | "attach"
-          | "dictate"
-          | "computer"
-          | "draft",
+          "silence" | "listen" | "hangup" | "call" | "attach" | "dictate" | "computer" | "draft",
         room: string,
       ) => Promise<{ state: string; speakerMuted?: boolean }>;
       react?: (room: string, id: string, emoji: string, remove: boolean) => Promise<boolean>;
@@ -323,7 +327,7 @@ export function DotConversation() {
   }
   const feed = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const [away, setAway] = useState(false);
+  const [awayFrom, setAwayFrom] = useState<string | null>(null);
   const bridge = window.dotChat;
   const { name } = useDotIdentity();
   const direct = !!bridge?.view;
@@ -554,14 +558,17 @@ export function DotConversation() {
     };
   }, [visible, bridge, direct, sending, reconnecting, primaryId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pin the DOM scroller to the newest message after layout or content changes.
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reset scroll and unread position before painting a different Dot.
+  useLayoutEffect(() => {
     const el = feed.current;
     if (!visible || !el || !el.firstElementChild) return;
+    follow.current = true;
+    setAwayFrom(null);
+    el.scrollTop = el.scrollHeight;
     return observeResize([el, el.firstElementChild], () => {
       if (follow.current) el.scrollTop = el.scrollHeight;
     });
-  }, [visible]);
+  }, [visible, draftKey]);
 
   async function control(action: "silence" | "listen" | "attach" | "call" | "dictate" | "hangup") {
     if (!bridge || snapshot.state !== "ready" || connecting || sending || recording) return;
@@ -687,6 +694,7 @@ export function DotConversation() {
       setOutbox((previous) => previous.filter((item) => item.message.id !== request.message.id));
     setSending(true);
     follow.current = true;
+    setAwayFrom(null);
     setNotice("");
     let encoded: DotFile[];
     try {
@@ -856,6 +864,9 @@ export function DotConversation() {
         })
       : [];
 
+  const anchor = awayFrom === null ? -1 : messages.findIndex((m) => m.id === awayFrom);
+  const newer = anchor < 0 ? 0 : messages.slice(anchor + 1).filter((m) => !m.self).length;
+
   return (
     <section
       aria-label={gt`ChatGPT Dot conversation`}
@@ -864,8 +875,8 @@ export function DotConversation() {
       style={panel.style}
       className={
         full
-          ? "flex min-w-0 flex-1 flex-col h-dvh bg-background"
-          : "relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
+          ? "@container/dot flex min-w-0 flex-1 flex-col h-dvh bg-background"
+          : "@container/dot relative flex h-dvh w-[var(--resizable-width)] min-w-0 shrink-0 flex-col border-l bg-background max-md:fixed max-md:inset-x-2 max-md:bottom-2 max-md:z-40 max-md:h-[48dvh] max-md:w-auto max-md:rounded-xl max-md:border max-md:shadow-xl"
       }
     >
       <DotPalette />
@@ -972,9 +983,7 @@ export function DotConversation() {
       <WorkspacePageHeader
         electron={isElectron}
         className={
-          full
-            ? "gap-2 border-b border-border/50"
-            : "gap-1 border-b border-border/50 pl-3! pr-2"
+          full ? "gap-2 border-b border-border/50" : "gap-1 border-b border-border/50 pl-3! pr-2"
         }
       >
         {full && <SidebarTrigger />}
@@ -1132,7 +1141,7 @@ export function DotConversation() {
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {snapshot.state === "ready" && (
-          <div className="flex shrink-0 flex-col items-center px-5 pt-3 pb-1">
+          <div className="flex shrink-0 flex-col items-center px-4 pt-1 pb-2 @min-[480px]/dot:pt-3 [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:justify-center [@media(max-height:520px)]:gap-2">
             {direct && bridge?.tools ? (
               <button
                 type="button"
@@ -1180,7 +1189,7 @@ export function DotConversation() {
                     )}
                     {snapshot.dots?.map((dot) => (
                       <MenuItem key={dot.path} onClick={() => void chooseDot(dot)}>
-                        {dot.name}
+                        <DotChoiceLabel dot={dot} />
                       </MenuItem>
                     ))}
                     <MenuItem onClick={() => void chooseDot(null)}>
@@ -1202,11 +1211,13 @@ export function DotConversation() {
           onScroll={(e) => {
             const t = e.currentTarget;
             follow.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
-            setAway(!follow.current);
+            const last = messages.at(-1)?.id;
+            if (follow.current) setAwayFrom(null);
+            else if (last) setAwayFrom((old) => old ?? last);
           }}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 scrollbar-gutter-both"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 @min-[480px]/dot:px-5 scrollbar-gutter-both"
         >
-          <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col gap-5 py-6">
+          <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col gap-4 pt-3 pb-4">
             {snapshot.state === "ready" ? (
               messages.length ? (
                 messages.map((m, rowIndex) => {
@@ -1214,9 +1225,10 @@ export function DotConversation() {
                   const divider = startsGroup(m, previous);
                   const grouped =
                     !divider &&
-                    m.self &&
-                    previous?.self &&
-                    previous.calls?.length &&
+                    previous?.self === m.self &&
+                    !previous.request &&
+                    !m.request &&
+                    !m.replyTo &&
                     !previous.receipt &&
                     !m.reactions?.length;
                   return (
@@ -1226,19 +1238,25 @@ export function DotConversation() {
                         data-dot-message-id={m.id}
                         className={
                           m.self
-                            ? "flex min-w-0 max-w-[80%] flex-col items-end self-end" +
-                              (grouped ? " -mt-4" : "")
-                            : "min-w-0 max-w-full self-start"
+                            ? "flex w-full min-w-0 flex-col items-end self-end" +
+                              (grouped ? " -mt-3" : "")
+                            : "w-full min-w-0 max-w-full self-start" + (grouped ? " -mt-2" : "")
                         }
                       >
                         <div
                           className={
                             m.self
-                              ? "group/dot flex max-w-full flex-row-reverse items-start gap-2"
-                              : "group/dot flex max-w-full items-start gap-2"
+                              ? "group/dot flex w-full flex-row-reverse flex-wrap items-start gap-x-1"
+                              : "group/dot flex w-full flex-wrap items-start gap-x-1"
                           }
                         >
-                          <div className="relative min-w-0 max-w-full">
+                          <div
+                            className={
+                              m.self
+                                ? "relative min-w-0 max-w-[94%] @min-[480px]/dot:max-w-[82%]"
+                                : "relative min-w-0 max-w-full"
+                            }
+                          >
                             {m.replyTo && (
                               <div
                                 data-slot="dot-quote"
@@ -1274,7 +1292,7 @@ export function DotConversation() {
                                 m.calls?.length
                                   ? "flex min-w-0 max-w-full flex-col gap-2"
                                   : m.self
-                                    ? "rounded-2xl bg-message p-3 text-message-foreground"
+                                    ? "rounded-2xl bg-message px-3 py-2 text-message-foreground"
                                     : undefined
                               }
                             >
@@ -1459,11 +1477,36 @@ export function DotConversation() {
             )}
           </div>
         </div>
+        {awayFrom !== null && ready && !computerOpen && (
+          <Button
+            size="xs-pill"
+            variant="outline"
+            className="my-1.5 shrink-0 self-center gap-1"
+            onClick={() => {
+              const el = feed.current;
+              el?.scrollTo({
+                top: el.scrollHeight,
+                behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+                  ? "instant"
+                  : "smooth",
+              });
+            }}
+          >
+            <ArrowDown className="size-3.5" />
+            {newer === 0 ? (
+              <T>Latest messages</T>
+            ) : newer === 1 ? (
+              <T>1 new message</T>
+            ) : (
+              gt`${newer} new messages`
+            )}
+          </Button>
+        )}
         {computerOpen && (
           <DotComputerPreview key={room} room={room} onClose={() => setComputerRoom(null)} />
         )}
       </div>
-      <div className="w-full px-4 pb-5">
+      <div className="w-full px-2.5 pb-3 @min-[480px]/dot:px-4 @min-[480px]/dot:pb-5">
         <div
           role="status"
           aria-live="polite"
@@ -1491,24 +1534,6 @@ export function DotConversation() {
             </div>
           )}
         </div>
-        {away && ready && (
-          <Button
-            size="xs-pill"
-            variant="outline"
-            className="mx-auto mb-1"
-            onClick={() => {
-              const el = feed.current;
-              el?.scrollTo({
-                top: el.scrollHeight,
-                behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-                  ? "instant"
-                  : "smooth",
-              });
-            }}
-          >
-            <T>Latest messages</T>
-          </Button>
-        )}
         {snapshot.refreshing && (
           <div
             role="status"

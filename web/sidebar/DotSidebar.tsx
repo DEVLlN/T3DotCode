@@ -4,7 +4,7 @@ import { DotUpdateBadge } from "../DotUpdates";
 import { toggleMute, useDotAlerts, useMutedDots, useDotUnread } from "../dotInbox";
 import { useGT } from "gt-react";
 import {
-  DotIcon,
+  DotChoiceLabel,
   requestDot,
   useDotDirectory,
   useDotIdentity,
@@ -41,17 +41,6 @@ export function DotSidebar() {
   const rows = pinned.length ? pinned : [current];
   const count = (dot: DotChoice) => (dot === current ? unread : (dot.unread ?? 0));
   const hiddenUnread = dots.some((dot) => !rows.includes(dot) && count(dot) > 0);
-  function badge(dot: DotChoice) {
-    const total = count(dot);
-    return total > 0 ? (
-      <span
-        className="ml-auto rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
-        aria-label={gt`${total} unread Dot messages`}
-      >
-        {total}
-      </span>
-    ) : null;
-  }
   const all = pinned.length === dots.length;
   function save(next: string[]) {
     setPins(next);
@@ -64,20 +53,6 @@ export function DotSidebar() {
     if (isMobile) setOpenMobile(false);
     requestDot(dot.path ? dot : null);
     void navigate({ to: "/dot" });
-  }
-  function avatar(dot: DotChoice) {
-    return dot === current ? (
-      <DotIcon className="size-5 shrink-0" />
-    ) : dot.icon ? (
-      <img className="size-5 shrink-0 object-contain" src={dot.icon} alt="" />
-    ) : (
-      <span
-        aria-hidden
-        className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground"
-      >
-        {Array.from(dot.name)[0]}
-      </span>
-    );
   }
   return (
     <div className="max-h-[35vh] overflow-y-auto px-1 py-1">
@@ -108,9 +83,7 @@ export function DotSidebar() {
                           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-accent"
                           onClick={() => select(item)}
                         >
-                          {avatar(item)}
-                          <span className="truncate">{item.name}</span>
-                          {badge(item)}
+                          <DotChoiceLabel dot={item} current={item === current} unread={count(item)} />
                           {item === current && <Check className="ml-auto size-4 shrink-0" />}
                         </button>
                         {alerts && (
@@ -172,9 +145,7 @@ export function DotSidebar() {
             onClick={() => select(dot)}
             className={`flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-accent aria-[current=page]:bg-accent focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring ${index ? "ml-7" : ""}`}
           >
-            {avatar(dot)}
-            <span className="truncate">{dot.name}</span>
-            {badge(dot)}
+            <DotChoiceLabel dot={dot} current={dot === current} unread={count(dot)} />
           </button>
           {index === 0 && <DotUpdateBadge />}
         </div>

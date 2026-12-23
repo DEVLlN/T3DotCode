@@ -116,7 +116,7 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
   return (
     <ComposerSurface.Shell>
       <ComposerSurface.Host
-        className="cursor-text p-2 text-sm leading-6"
+        className="cursor-text p-1.5 text-sm leading-6 focus-within:ring-1 focus-within:ring-ring/50"
         onPointerEnter={warmVoice}
         onPointerDown={(event) => {
           const target = event.target;
@@ -192,45 +192,7 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
             ))}
           </div>
         )}
-        <TextFieldDictationCover speech={speech}>
-          <Textarea
-            data-dot-editor=""
-            ref={textarea}
-            unstyled
-            rows={2}
-            maxLength={16000}
-            aria-label={gt`Message Dot`}
-            placeholder={speech?.preparing ? gt`Starting microphone…` : gt`Message`}
-            onFocus={warmVoice}
-            value={draft}
-            readOnly={speech?.freezesEditor}
-            className="block w-full [&_textarea]:block [&_textarea]:resize-none"
-            onPaste={(event) => {
-              if (uploads && event.clipboardData.files.length) {
-                event.preventDefault();
-                if (!locked) props.add(event.clipboardData.files);
-              }
-            }}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Escape" &&
-                props.reply &&
-                !locked &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-                props.cancelReply();
-              }
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                if (!event.repeat) submit();
-              }
-            }}
-          />
-        </TextFieldDictationCover>
-        <div className="mt-1 flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-end gap-1">
           <Button
             variant="ghost"
             size="icon-sm-pill"
@@ -241,64 +203,105 @@ function DotComposerBody(props: Props & { speech?: TextFieldSpeech }) {
           >
             <Paperclip />
           </Button>
-          <div className="flex-1" />
-          {queued && (
-            <span role="status" className="min-w-0 truncate text-xs">
-              <T>Finishing dictation…</T>
-            </span>
-          )}
-          {speech ? (
-            <div
-              className="contents"
-              onPointerDownCapture={() => textarea.current?.focus({ preventScroll: true })}
-            >
-              <TextFieldSpeechControls speech={speech} disabled={locked} />
-            </div>
-          ) : !direct && ready ? (
-            <Button
-              variant="ghost"
-              size="icon-sm-pill"
-              aria-label={gt`Dictate`}
-              title={gt`Dictate`}
-              disabled={locked}
-              onClick={() => props.control("dictate")}
-            >
-              <Mic />
-            </Button>
-          ) : null}
-          {direct &&
-            uploads &&
-            typeof MediaRecorder !== "undefined" &&
-            navigator.mediaDevices?.getUserMedia && (
-              <DotVoice
-                key={props.room}
-                add={props.add}
-                disabled={!ready || sending || blocked || calling || dictating}
-                setRecording={props.setRecording}
+          <div className="min-w-0 flex-1 basis-32 @max-[360px]/dot:order-first @max-[360px]/dot:basis-full">
+            <TextFieldDictationCover speech={speech}>
+              <Textarea
+                data-dot-editor=""
+                ref={textarea}
+                unstyled
+                rows={1}
+                maxLength={16000}
+                aria-label={gt`Message Dot`}
+                placeholder={speech?.preparing ? gt`Starting microphone…` : gt`Message`}
+                onFocus={warmVoice}
+                value={draft}
+                readOnly={speech?.freezesEditor}
+                className="block w-full [&_textarea]:block [&_textarea]:max-h-[min(28dvh,12rem)] [&_textarea]:resize-none [&_textarea]:px-1"
+                onPaste={(event) => {
+                  if (uploads && event.clipboardData.files.length) {
+                    event.preventDefault();
+                    if (!locked) props.add(event.clipboardData.files);
+                  }
+                }}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Escape" &&
+                    props.reply &&
+                    !locked &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    props.cancelReply();
+                  }
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    if (!event.repeat) submit();
+                  }
+                }}
               />
+            </TextFieldDictationCover>
+          </div>
+          <div className="ml-auto flex min-w-0 items-center gap-1 text-muted-foreground">
+            {queued && (
+              <span role="status" className="min-w-0 truncate text-xs">
+                <T>Finishing dictation…</T>
+              </span>
             )}
-          {!calling && (
+            {speech ? (
+              <div
+                className="contents"
+                onPointerDownCapture={() => textarea.current?.focus({ preventScroll: true })}
+              >
+                <TextFieldSpeechControls speech={speech} disabled={locked} />
+              </div>
+            ) : !direct && ready ? (
+              <Button
+                variant="ghost"
+                size="icon-sm-pill"
+                aria-label={gt`Dictate`}
+                title={gt`Dictate`}
+                disabled={locked}
+                onClick={() => props.control("dictate")}
+              >
+                <Mic />
+              </Button>
+            ) : null}
+            {direct &&
+              uploads &&
+              typeof MediaRecorder !== "undefined" &&
+              navigator.mediaDevices?.getUserMedia && (
+                <DotVoice
+                  key={props.room}
+                  add={props.add}
+                  disabled={!ready || sending || blocked || calling || dictating}
+                  setRecording={props.setRecording}
+                />
+              )}
+            {!calling && (
+              <Button
+                variant="ghost"
+                size="icon-sm-pill"
+                aria-label={gt`Start call`}
+                title={gt`Start call`}
+                disabled={!ready || locked || speech?.blocksSubmission}
+                onClick={() => props.control("call")}
+              >
+                <Phone />
+              </Button>
+            )}
             <Button
-              variant="ghost"
               size="icon-sm-pill"
-              aria-label={gt`Start call`}
-              title={gt`Start call`}
-              disabled={!ready || locked || speech?.blocksSubmission}
-              onClick={() => props.control("call")}
+              className="size-8 shrink-0 rounded-full sm:size-8"
+              aria-label={gt`Send to Dot`}
+              title={gt`Send to Dot`}
+              disabled={!canSend}
+              onClick={submit}
             >
-              <Phone />
+              {sending || queued ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
             </Button>
-          )}
-          <Button
-            size="icon-sm-pill"
-            className="size-8 sm:size-8"
-            aria-label={gt`Send to Dot`}
-            title={gt`Send to Dot`}
-            disabled={!canSend}
-            onClick={submit}
-          >
-            {sending || queued ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
-          </Button>
+          </div>
         </div>
       </ComposerSurface.Host>
     </ComposerSurface.Shell>

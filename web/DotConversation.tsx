@@ -39,6 +39,7 @@ import {
   VolumeX,
   SlidersHorizontal,
   ChevronRight,
+  LoaderCircle,
   Maximize2,
   PanelRightOpen,
   Ellipsis,
@@ -773,8 +774,18 @@ export function DotConversation() {
   const ready = snapshot.state === "ready" && !snapshot.refreshing;
   const activity = ready && !snapshot.calling ? snapshot.activity : null;
   const activityText = activity?.kind === "typing" ? gt`Typing` : activity?.label || gt`Working`;
+  const [customizing, setCustomizing] = useState(false);
+  async function customizeDot() {
+    if (!bridge?.tools || customizing) return;
+    setCustomizing(true);
+    setNotice("");
+    const result = await bridge.tools(room, "customize").catch(() => null);
+    setCustomizing(false);
+    if (result?.state !== "opened" && result?.state !== "profile")
+      setNotice(gt`Couldn’t open this Dot’s profile. Try again when the Dot is ready.`);
+  }
   async function chooseDot(choice: DotChoice | null) {
-    if (!bridge?.switchDot || !ready || reconnecting) return;
+    if (!bridge?.switchDot || !ready || reconnecting || customizing) return;
     if (
       (draft && (!snapshot.dotKey || !choice)) ||
       recording ||
@@ -1140,13 +1151,33 @@ export function DotConversation() {
                 <Menu>
                   <MenuTrigger
                     aria-label={gt`Switch Dot`}
+                    aria-busy={customizing}
                     title={gt`Switch Dot`}
                     className="flex max-w-full items-center gap-0.5 rounded-full border border-border/60 py-1 pl-2.5 pr-1.5 hover:bg-accent"
                   >
                     <span className="truncate">{snapshot.name || name || gt`ChatGPT Dot`}</span>
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                    {customizing ? (
+                      <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" />
+                    ) : (
+                      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
                   </MenuTrigger>
                   <MenuPopup align="center" width="content">
+                    {direct && bridge.tools && (
+                      <MenuItem
+                        disabled={
+                          customizing ||
+                          sending ||
+                          connecting ||
+                          recording ||
+                          snapshot.calling ||
+                          !!computerRoom
+                        }
+                        onClick={() => void customizeDot()}
+                      >
+                        <T>Customize Dot</T>
+                      </MenuItem>
+                    )}
                     {snapshot.dots?.map((dot) => (
                       <MenuItem key={dot.path} onClick={() => void chooseDot(dot)}>
                         {dot.name}

@@ -76,7 +76,11 @@ export default function DotWorkspace({
         setData(result);
         setDetail(action !== "dashboard");
         scroll.current?.scrollTo(0, 0);
-      } else if (result?.state === "opened" && action !== "dashboard") close();
+      } else if (
+        (result?.state === "opened" && action !== "dashboard") ||
+        (action === "customize" && result?.state === "profile")
+      )
+        close();
       else if (result?.state === "closed") {
         setDetail(false);
         setData(null);
@@ -431,7 +435,7 @@ export default function DotWorkspace({
                   </Button>
                   {(
                     [
-                      ["customPanel", "Appearance and profile"],
+                      ["customize", "Appearance and profile"],
                       ["behaviorPanel", "Behavior"],
                       ["memoryPanel", "Memory"],
                       ["contactPanel", "Contact information"],

@@ -464,6 +464,8 @@ export function createDotBridge(preview, environmentId) {
       source.show(true);
       return { state: ok === true ? "opened" : "locate" };
     }
+    const customizing = action === "customize";
+    const selected = d.last.dotKey;
     const history = action === "older";
     const panel = [
       "dashboard",
@@ -503,7 +505,11 @@ export function createDotBridge(preview, environmentId) {
     if (v?.visible) return null;
     if (!v || (!history && !reuse && action !== "timeline")) {
       v?.panel.remove();
-      v = createGuest(d.config, origin + route, history ? "Dot history" : "Dot controls", () => {
+      const title = customizing ? "Customize Dot" : history ? "Dot history" : "Dot controls";
+      v = createGuest(d.config, origin + route, title, () => {
+        if (customizing && valid() && d.last.dotKey === selected) {
+          d.artwork = d.artworkCheck = undefined;
+        }
         v.panel.remove();
         if (inspector === v) inspector = undefined;
         if (archive === v) archive = undefined;
@@ -514,7 +520,10 @@ export function createDotBridge(preview, environmentId) {
     const artworkOnly = action === "dashboard" && args.artworkOnly;
     const profileName = d.last?.name;
     const alive = () =>
-      valid() && v.panel.isConnected && (!artworkOnly || d.last?.name === profileName);
+      valid() &&
+      v.panel.isConnected &&
+      (!customizing || (d.last.dotKey === selected && !d.picking && !d.calling)) &&
+      (!artworkOnly || d.last?.name === profileName);
     if (route !== d.path) {
       v.show(true);
       return { state: "opened" };
@@ -532,6 +541,7 @@ export function createDotBridge(preview, environmentId) {
             room: d.path,
           });
           if (!alive()) return null;
+          if (customizing && !result) return null;
           if (action === "dashboard" && result?.state === "panel" && profileName === d.last?.name) {
             // Read the open profile in the inspector, never the active composer.
             const profile = await execute(v, page, "profile", {
@@ -564,7 +574,7 @@ export function createDotBridge(preview, environmentId) {
       return null;
     } finally {
       // An explicit user action may already have replaced the temporary view.
-      if (artworkOnly && inspector === v) {
+      if ((artworkOnly || (customizing && !v.visible)) && inspector === v) {
         v.panel.remove();
         inspector = undefined;
       }

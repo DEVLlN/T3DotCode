@@ -42,9 +42,10 @@ async function dotWorkspace(action, expected) {
       .find(
         (el) =>
           visible(el) &&
-          /activity|customize|scheduled|tasks|in progress|completed|devices|outputs/i.test(
-            el.innerText,
-          ),
+          (el.matches('[data-testid="dot-profile"]') ||
+            /activity|customize|scheduled|tasks|in progress|completed|devices|outputs/i.test(
+              el.innerText,
+            )),
       );
   const caption = (el) =>
     (el.getAttribute("aria-label") || el.innerText || "").trim().replace(/\s+/g, " ");
@@ -325,8 +326,20 @@ async function dotWorkspace(action, expected) {
     if (el.getAttribute("aria-selected") !== "true") el.click();
     return true;
   };
+  if (action === "customize") {
+    const button = await find(() => {
+      const buttons = controls(surface() || panel);
+      return (
+        buttons.find((el) => /^customize(?: dot)?$/i.test(caption(el))) ??
+        buttons.find((el) => /^edit (?:dot(?: profile)?|appearance|avatar)$/i.test(caption(el)))
+      );
+    });
+    if (!valid()) return null;
+    if (!button) return { state: "profile" };
+    button.click();
+    return { state: "opened" };
+  }
   const paths = {
-    customize: [/^customize(?: dot)?$/i],
     behavior: [/^customize(?: dot)?$/i, /^behavior$/i],
     memory: [/^customize(?: dot)?$/i, /^memory$/i],
     contact: [/^customize(?: dot)?$/i, /^contact info(?:rmation)?$/i],

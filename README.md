@@ -129,7 +129,7 @@ A text draft without attachments can survive a window reload in session storage 
 | Nightly 0.1.17-nightly.20261216.6329 | Installed version detection and source patch check |
 | Windows | Launcher and discovery logic included. Simulated install layouts tested. Native Windows setup awaits verification. |
 
-The listed T3 releases and Nightlies 0.1.18-nightly.20261221.6574, 0.1.18-nightly.20261221.6587 and 0.1.18-nightly.20261222.6600 have pinned source checksums. Other released versions use their exact official GitHub tag and require compatible frontend code and build tools. Setup stops if the tag is missing or the changes cannot be applied cleanly. Custom forks may differ from their release tag. There is no automatic switch to a different T3 version.
+Setup pins source checksums for stable 0.1.17 and 0.1.18, the Nightlies above, and Nightly builds 6574, 6587, 6600, 6683, 6859 and 6885. Other released versions use their exact official GitHub tag and require compatible frontend code and build tools. Setup stops if the tag is missing or the changes cannot be applied cleanly. Custom forks may differ from their release tag. There is no automatic switch to a different T3 version.
 
 For manual selection, pass a quoted path to the launcher, or use `--version 0.1.17` with your installed version. Use `--list` to inspect detected apps.
 

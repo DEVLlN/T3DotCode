@@ -16,31 +16,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        version: ['0.1.17', '0.1.18-nightly.20261220.6533', '0.1.18-nightly.20261221.6574', '0.1.18-nightly.20261221.6587']
+        os: [windows-latest, macos-15-intel]
+        version:
+          - '0.1.17'
+          - '0.1.18-nightly.20261220.6533'
+          - '0.1.18-nightly.20261221.6574'
+          - '0.1.18-nightly.20261221.6587'
+          - '0.1.18'
+          - '0.1.19-nightly.20261227.6859'
+          - '0.1.19-nightly.20261227.6885'
         include:
-          - os: macos-latest
+          - os: macos-15-intel
+            version: '0.1.17'
+            runner: macos-latest
+          - os: macos-15-intel
             version: '0.1.18-nightly.20261222.6600'
-          - os: macos-latest
+          - os: macos-15-intel
             version: '0.1.18-nightly.20261223.6683'
-          - os: macos-latest
-            version: '0.1.18'
-          - os: macos-latest
-            version: '0.1.19-nightly.20261227.6859'
-          - os: macos-latest
-            version: '0.1.19-nightly.20261227.6885'
-          - os: windows-latest
-            version: '0.1.18'
-          - os: windows-latest
-            version: '0.1.19-nightly.20261227.6859'
-          - os: windows-latest
-            version: '0.1.19-nightly.20261227.6885'
-          - os: macos-latest
-            version: '0.1.18-nightly.20261221.6574'
-            runner: macos-15-intel
-          - os: macos-latest
-            version: '0.1.18-nightly.20261221.6587'
-            runner: macos-15-intel
     runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 20
     steps:

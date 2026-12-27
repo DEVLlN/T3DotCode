@@ -28,6 +28,26 @@ import { kit, overlay } from "./overlay.mjs";
 import { detect, inspectApp, versionPattern } from "./detect.mjs";
 
 const releases = {
+  nightly6885: {
+    version: "0.1.19-nightly.20261227.6885",
+    commit: "8f88ab7b7c497713360bb7b6cd888e9d49809b8a",
+    sha: "53462d22a90f119b142a9eeba425ae17851c9ea9cb0c64bde50f3a81e27ef45b",
+  },
+  nightly6859: {
+    version: "0.1.19-nightly.20261227.6859",
+    commit: "e642c1fa8fc2a4ee34376427185afc6b5859538d",
+    sha: "23434a9d3e04e25612c28f83f584ac6f8832d0fab74ac8f3422e74925a4a95da",
+  },
+  nightly6683: {
+    version: "0.1.18-nightly.20261223.6683",
+    commit: "2a1be26af11892c2cd896117d46f34f7967fba1b",
+    sha: "c639532773a72d54369f0dd036e11da1479923dfddcb88f6e3d744aa23e0d9dc",
+  },
+  stable018: {
+    version: "0.1.18",
+    commit: "54edf6af83e72fefa86c2977afdd762b9075101c",
+    sha: "915ef52299d9e83727f94eb292eba904a04f285bc705bd23a56189f351f8fdbf",
+  },
   nightly6600: {
     version: "0.1.18-nightly.20261222.6600",
     commit: "a382090f2ed007cf861630b380e9dbc989076749",

@@ -27,7 +27,12 @@ export function overlay(root, version) {
           .filter((l) => !l.startsWith(skip))
           .map((l) => l.slice(1))
           .join("\n");
-      edit(join(root, path), block("+"), block("-"));
+      const target = join(root, path);
+      if (path.endsWith("/sidebar/mainAppLocation.ts") && read(target).includes("issues|workflows|wrapped")) {
+        edit(target, "pull-requests|issues|workflows|wrapped", "pull-requests|issues|workflows|wrapped|dot");
+      } else {
+        edit(target, block("+"), block("-"));
+      }
     }
   }
   const web = join(root, "apps/web/src");
@@ -39,6 +44,16 @@ export function overlay(root, version) {
     );
   }
   edit(join(web, "components/DotUpdates.tsx"), "__T3DOT_BUILD_VERSION__", version);
+  // Newer T3 builds expose contracts through individual modules only.
+  if (read(join(web, "components/mcp/UseInAnotherAppDialog.tsx")).includes('"@t3tools/contracts/auth"')) {
+    const components = join(web, "components");
+    const environments = join(components, "DotEnvironments.tsx");
+    edit(environments, "  type EnvironmentId,\n", "");
+    edit(environments, 'from "@t3tools/contracts";', 'from "@t3tools/contracts/auth";\nimport type { EnvironmentId } from "@t3tools/contracts/baseSchemas";');
+    for (const file of ["DotConversation.tsx", "DotEnvironments.browser.test.tsx", "DotSetup.browser.test.tsx"]) {
+      edit(join(components, file), 'from "@t3tools/contracts";', 'from "@t3tools/contracts/baseSchemas";');
+    }
+  }
   const chrome = join(web, "components/sidebar/SidebarChrome.tsx");
   edit(chrome, 'import { T3Wordmark } from "../T3Wordmark";', "");
   edit(

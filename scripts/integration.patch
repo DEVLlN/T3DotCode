@@ -56,8 +56,7 @@ diff --git a/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx b/apps/
 index a72beb41..b4c65d41 100644
 --- a/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx
 +++ b/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx
-@@ -4,15 +4,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import type { ScopedThreadRef } from "@t3tools/contracts";
+@@ -5,14 +5,7 @@
  import { previewPdfAssetUrl } from "@t3tools/shared/preview";
  import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 -import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";

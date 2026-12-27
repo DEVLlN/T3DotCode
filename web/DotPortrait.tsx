@@ -7,7 +7,6 @@ export function DotPortrait() {
   const host = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const root = host.current!;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const image = root.querySelector("img");
     const layers = root.querySelectorAll("canvas");
     const body = layers.item(0);
@@ -19,7 +18,7 @@ export function DotPortrait() {
       root.style.removeProperty("--gaze");
     }
     function move(event: PointerEvent) {
-      if (event.pointerType === "touch" || reduced.matches) return reset();
+      if (event.pointerType === "touch") return reset();
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rect = root.getBoundingClientRect();
@@ -42,7 +41,6 @@ export function DotPortrait() {
       window.addEventListener("pointermove", move, { passive: true });
       document.addEventListener("pointerleave", reset);
       window.addEventListener("blur", reset);
-      reduced.addEventListener("change", reset);
     }
     if (image && !image.complete) image.addEventListener("load", start);
     else start();
@@ -54,7 +52,6 @@ export function DotPortrait() {
       window.removeEventListener("pointermove", move);
       document.removeEventListener("pointerleave", reset);
       window.removeEventListener("blur", reset);
-      reduced.removeEventListener("change", reset);
     };
   }, [icon, name]);
 

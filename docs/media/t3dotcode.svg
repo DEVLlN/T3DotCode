@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 112" width="240" height="112" role="img" aria-labelledby="title">
+  <title id="title">T3DotCode</title>
+  <g fill="#59F2C1">
+    <path id="bracket" d="M50 12Q54 8 61 8H70C78 8 82 17 75 23L36 56L75 89C82 95 78 104 70 104H61Q54 104 50 100L9 65Q-1 56 9 47Z"/>
+    <use href="#bracket" transform="translate(240 0) scale(-1 1)"/>
+    <rect x="68" y="28" width="104" height="56" rx="28"/>
+  </g>
+  <g fill="#081713">
+    <ellipse cx="100" cy="56" rx="7.5" ry="13.5"/>
+    <ellipse cx="140" cy="56" rx="7.5" ry="13.5"/>
+  </g>
+</svg>

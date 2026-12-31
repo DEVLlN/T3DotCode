@@ -1,2 +1,3 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
+docs/media/*.mp4 binary export-ignore

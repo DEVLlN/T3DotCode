@@ -1,3 +1,4 @@
+import { dotRelay } from "./dot-relay.mjs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -200,7 +201,9 @@ export function restartServer(
     if (!checking) void checkCompatibility().catch(() => {});
   }, 15000);
   interval.unref();
+  let relay;
   const server = createServer(async (req, res) => {
+    const dots = req.url === "/" + key + "/dots";
     const match = req.url.match(
       /^\/([a-f0-9]{20})\/(prefetch|startup|healthy)\/([0-9a-z.-]{1,64})$/,
     );
@@ -208,7 +211,7 @@ export function restartServer(
     if (
       req.headers.host !== "127.0.0.1:" + port ||
       (req.headers.origin !== undefined && req.headers.origin !== origin) ||
-      (!compat && !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url))
+      (!dots && !compat && !["/" + key, "/" + key + "/prepare", "/" + key + "/restart"].includes(req.url))
     )
       return res.writeHead(403).end();
     // Production T3 strips its own Origin and Sec-Fetch-* together. Require
@@ -223,7 +226,7 @@ export function restartServer(
       (req.method !== "POST" || typeof tag !== "string" || !stable.test(tag))
     )
       return res.writeHead(400).end();
-    if (stripped || req.method === "POST") {
+    if (stripped || req.method === "POST" || (dots && req.method === "GET")) {
       try {
         if (!owns(req.socket, { path })) return res.writeHead(403).end();
       } catch {
@@ -236,6 +239,16 @@ export function restartServer(
       res.setHeader("Access-Control-Allow-Methods", "GET, POST");
       res.setHeader("Access-Control-Allow-Headers", "X-T3DotCode-Update");
       return res.writeHead(204).end();
+    }
+    if (dots) {
+      try {
+        const marker = installedVersion(installFolder(base, {path}));
+        if (!marker?.dotProvider || marker.install !== key) return res.writeHead(503).end();
+        relay ??= dotRelay(join(base, "restart", key));
+        return relay.desktop(req, res, marker.dotProvider.nonce);
+      } catch {
+        return res.writeHead(503).end();
+      }
     }
     if (req.method === "GET") {
       res.setHeader("Access-Control-Expose-Headers", "X-T3DotCode-Stage, X-T3DotCode-Reload");
@@ -298,6 +311,7 @@ export function restartServer(
     }
   });
   server.on("close", () => {
+    relay?.close();
     clearInterval(interval);
     clear();
   });

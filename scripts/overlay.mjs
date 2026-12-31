@@ -53,6 +53,12 @@ export function overlay(root, version) {
     for (const file of ["DotConversation.tsx", "DotEnvironments.browser.test.tsx", "DotSetup.browser.test.tsx"]) {
       edit(join(components, file), 'from "@t3tools/contracts";', 'from "@t3tools/contracts/baseSchemas";');
     }
+  } else {
+    edit(
+      join(web, "components/DotProvider.tsx"),
+      'from "@t3tools/contracts/providerInstance";',
+      'from "@t3tools/contracts";',
+    );
   }
   const chrome = join(web, "components/sidebar/SidebarChrome.tsx");
   edit(chrome, 'import { T3Wordmark } from "../T3Wordmark";', "");

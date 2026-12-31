@@ -291,6 +291,7 @@ async function setup() {
     if (
       (!enabled ||
         !existsSync(join(helper, "scripts", "compatibility.mjs")) ||
+        !existsSync(join(helper, "scripts", "dot-acp.mjs")) ||
         JSON.parse(readFileSync(join(helper, "config.json"), "utf8")).reload !== true) &&
       !existsSync(join(base, "helpers", installKey(app.path), "follow.json"))
     ) {

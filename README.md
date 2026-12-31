@@ -23,11 +23,13 @@ You need a ChatGPT account with Dot access and a T3 desktop build with **View �
 - **Give your Dot access to a computer** under **⋯ → T3 environments**. Each machine requires [separate approval](docs/using-dots.md#connect-a-t3-environment). Start with read-only access.
 - **Check for updates** under **Dot → … → Check for T3DotCode updates**. [See how updates work](docs/setup.md#update-t3dotcode).
 
-## See T3DotCode in action
+## Link your Dot to a T3 thread
 
 [Watch the 19-second overview (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
 
-The animated overview shows how to customize your Dot, share files and connect computers. It also previews choosing your Dot from the model selector in an existing thread. Your Dot receives earlier messages as a Markdown file in its existing ChatGPT conversation. Selecting a Dot as the model is still in development and isn’t included in v1.8.0.
+Starting in v1.9.0, choose your Dot from the model selector in a new or existing thread. Your next message goes to your Dot’s existing ChatGPT conversation. When you switch from another model, T3 attaches earlier messages as `Context.md`. Check the thread for sensitive information first.
+
+**Upgrading from v1.8.0 or earlier?** Save drafts, quit T3 and run the latest installer once with in-app updates enabled. Reopen T3 and choose **Dot → … → Add Dots to model selector**. [Setup and limitations](docs/model-picker.md)
 
 ---
 

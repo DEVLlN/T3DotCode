@@ -952,6 +952,38 @@ async function dotDocument(action, expected) {
     };
     const ready = await waitForChange(composer, prepared, 2000);
     if (!ready || !stillHere() || !prepared() || !button) return { state: "not-sent" };
+    if (expected.trackTurn) {
+      // The pending bubble can change IDs on delivery. Bind only once the Dot starts
+      // typing, and never match a later answer by position alone.
+      const anchor = allRows().at(-1)?.dataset.messageId;
+      if (currentActivity() || (anchor ?? null) !== expected.anchor) return { state: "not-sent" };
+      let typingFor;
+      let match;
+      button.click();
+      await waitForChange(document.body, () => {
+        if (!sameRoom()) return true;
+        const rows = allRows();
+        const index = anchor ? rows.findIndex((row) => row.dataset.messageId === anchor) : -1;
+        if (anchor && index < 0) return true;
+        const fresh = rows.slice(index + 1);
+        if (!fresh.length) return !!typingFor;
+        const [sent, answer] = fresh;
+        if (fresh.length > 2 || !sent.classList.contains("self")) return true;
+        const sentId = sent.dataset.messageId;
+        if (typingFor && typingFor !== sentId) return true;
+        const typing = document.querySelector('.typing-indicator[data-dot-typing][data-visible="true"]:not([data-replacing="true"])');
+        if (!answer) {
+          if (typing) typingFor = sentId;
+          return !!typingFor && !typing;
+        }
+        if (answer.classList.contains("self") || !answer.hasAttribute("data-dot-message")) return true;
+        const quote = answer.querySelector('.reply-reference[data-action="jump-reply"][data-message-id]');
+        if (quote ? quote.dataset.messageId === sentId : typingFor === sentId && !typing)
+          match = { sentId, replyId: answer.dataset.messageId };
+        return true;
+      }, 150000);
+      return match ? { state: "accepted", ...match } : { state: "review" };
+    }
     button.click();
     // A click alone is not an acknowledgement. When the same ChatGPT
     // composer consumes the draft we can release the editor while the
@@ -1116,7 +1148,7 @@ async function dotDocument(action, expected) {
     }
     return { state: "pending" };
   }
-  if (action === "file") {
+  if (action === "file" || action === "openFile") {
     if (!sameRoom() || !Number.isSafeInteger(expected.index)) return null;
     const row = findRow(expected.id);
     const output = expected.ref && window[Symbol.for("t3dot.panel")]?.get(expected.ref);
@@ -1135,6 +1167,24 @@ async function dotDocument(action, expected) {
       : row && attachmentsFor(row)[expected.index];
     if (!card || card.name !== expected.name || card.node.closest(".message-text,.reply-reference"))
       return null;
+    if (action === "openFile") {
+      // The primary file control opens ChatGPT's viewer. Never click a
+      // sibling menu, download action or a control inside message text.
+      if (output || !card.node.matches("[data-dot-file-card],[data-dot-file-chip]")) return null;
+      const controls = card.node.querySelectorAll('button[class~="peer/resource-card"]');
+      const button = controls[0];
+      if (
+        controls.length !== 1 ||
+        button.disabled ||
+        button.closest('a,form,[hidden],[inert],[aria-disabled="true"],.message-inline-actions') ||
+        !button.getClientRects().length ||
+        button.matches('[data-action], [aria-label^="Download" i]') ||
+        button.closest("[data-dot-file-card],[data-dot-file-chip]") !== card.node
+      )
+        return null;
+      button.click();
+      return { state: "opened" };
+    }
     const a = card.node.matches("a[download]") ? card.node : card.node.querySelector("a[download]");
     const url = URL.parse(
       a?.href || card.image?.currentSrc || card.node.querySelector("video,audio")?.currentSrc || "",

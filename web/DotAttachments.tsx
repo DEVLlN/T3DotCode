@@ -43,13 +43,21 @@ export function DotAttachmentCard({
       !/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]+=*$/.test(r.data)
     )
       return null;
-    return (await fetch(r.data)).blob();
+    // The desktop permits blob URLs but blocks fetch(data:). Decode the
+    // validated payload locally, keeping the original MIME type.
+    const comma = r.data.indexOf(",");
+    const bytes = Uint8Array.from(atob(r.data.slice(comma + 1)), (c) => c.charCodeAt(0));
+    return new Blob([bytes], { type: r.data.slice(5, r.data.indexOf(";")) });
   }
   async function inspect() {
     setReading(true);
     setFeedback("");
     try {
       const blob = await acquire();
+      if (!blob && !outputRef) {
+        const result = await window.dotChat?.tools?.(room, "openFile", { id, index, name: file.name });
+        if (result?.state === "opened") return;
+      }
       if (!blob || blob.size > 12582912) throw Error();
       const type = blob.type.toLowerCase();
       if (

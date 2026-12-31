@@ -1,3 +1,5 @@
+import { encodeFile } from "./dotTransport.js";
+import { useDotProvider, DotProviderItem } from "./DotProvider";
 import { DotPortrait } from "./DotPortrait";
 import { DotPalette } from "./DotPalette";
 import { DotUpdates, useDotCompatibility } from "./DotUpdates";
@@ -130,16 +132,26 @@ function DotTimestamp({ message }: { message: DotMessage }) {
   );
 }
 
-type DotFile = { name: string; type: string; data: string };
-async function encodeFile(file: File): Promise<DotFile> {
-  const data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-  return { name: file.name, type: file.type, data };
+function DotMessageText({ message }: { message: DotMessage }) {
+  const text = message.text;
+  if (!text) return <T>Attachment</T>;
+  if (!message.self || !text.startsWith("<user_request>\nContext handoff (")) return text;
+  const marker = "\n\nUser message:\n";
+  const end = text.lastIndexOf("\n</user_request>");
+  const split = text.lastIndexOf(marker, end);
+  if (end < 0 || split < 0) return text;
+  return (
+    <>
+      <details className="mb-1 text-sm">
+        <summary className="cursor-pointer text-muted-foreground"><T>Thread context</T></summary>
+        {text.slice("<user_request>\n".length, split)}
+      </details>
+      {text.slice(split + marker.length, end)}
+    </>
+  );
 }
+
+type DotFile = { name: string; type: string; data: string };
 type Snapshot = DotProfile & {
   activity?: { kind: "typing" | "working"; label?: string } | null;
   refreshing?: boolean;
@@ -238,6 +250,7 @@ export function DotConversation() {
     if (full) setOpened(true);
   }
   const visible = full || opened;
+  const dotProvider = useDotProvider(visible);
   const panel = useDotPanel(full);
   const [workspace, setWorkspace] = useState<Section | null>(null);
   const [updates, setUpdates] = useState(false);
@@ -853,7 +866,25 @@ export function DotConversation() {
     snapshot.state === "ready"
       ? reconcileDotMessages(snapshot.room, snapshot.messages, outbox).rows.map((message) => {
           message = optimistic(message, reaction);
-          if (!message.self) return message;
+          // Older releases embedded routing codes in the shared chat.
+          if (!message.self) {
+            const prefix = /^\[T3-(?:[a-f0-9]{10}|[a-f0-9-]{36})\]\s*/;
+            if (!prefix.test(message.text)) return message;
+            const strip = (parts: DotPart[]): DotPart[] => parts.map((part, i) =>
+              i ? part : typeof part === "string"
+                ? part.replace(prefix, "")
+                : { ...part, children: strip(part.children) },
+            );
+            return { ...message, text: message.text.replace(prefix, ""), ...(message.parts && { parts: strip(message.parts) }) };
+          }
+          const clean = message.text
+            .replace(/^\[T3-([a-f0-9-]{36})\] Thread [a-f0-9-]{36}\. Begin your reply with \[T3-\1\] exactly\. Use only permissions already granted for this thread\.\s*/, "")
+            .replace(/\n\nStart your reply with \[T3-[a-f0-9]{10}\]\.$/, "");
+          const contextNote = "\n\nUse Context.md for background and reply format.";
+          if (message.attachments?.some((file) => file.name === "Context.md") &&
+              clean.endsWith(contextNote)) {
+            message = { ...message, text: clean.slice(0, -contextNote.length) };
+          } else if (clean !== message.text) message = { ...message, text: clean };
           const quote =
             !message.replyTo &&
             sentReplies.find((entry) => entry.room === room && entry.id === message.id);
@@ -1027,6 +1058,9 @@ export function DotConversation() {
                       ),
                     )
                   ))}
+                {ready && isElectron && primaryId && (
+                  <DotProviderItem environmentId={primaryId} install={dotProvider} notify={setNotice} />
+                )}
                 <MenuItem onClick={() => setUpdates(true)}>
                   <T>Check for T3DotCode updates</T>
                 </MenuItem>
@@ -1368,7 +1402,7 @@ export function DotConversation() {
                               ) : (
                                 (m.text || (m.attachment && !m.attachments?.length)) && (
                                   <div className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
-                                    {m.text || gt`Attachment`}
+                                    <DotMessageText message={m} />
                                   </div>
                                 )
                               )}

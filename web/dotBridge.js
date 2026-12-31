@@ -1,6 +1,7 @@
 // T3 owns the session, sandbox, preload and permissions. Vendored page helpers
 // are raw scripts so bundler transformations cannot inject host references.
 import { readPrimaryEnvironmentId } from "../state/environments";
+import { rememberDotIcon, resetDotIcons } from "./dotModelIcons.js";
 import workspace from "./dotControls.js?raw";
 import page from "./dotPage.js?raw";
 import openComputer from "./dotOpenComputer.js?raw";
@@ -233,6 +234,7 @@ export function createDotBridge(preview, environmentId) {
       if (d !== primary || d.key !== key || d.picking || !d.ready) return pending;
     }
     if (!isDot(d.url)) {
+      resetDotIcons();
       d.session = undefined;
       if (d.last) {
         d.key = crypto.randomUUID() + "|";
@@ -265,6 +267,7 @@ export function createDotBridge(preview, environmentId) {
     if (result?.state !== "ready") {
       if (d.calling && d.last) return { ...d.last, calling: true };
       if (result?.state === "login") {
+        resetDotIcons();
         d.session = undefined;
         if (d.last) {
           d.key = crypto.randomUUID() + "|";
@@ -325,8 +328,10 @@ export function createDotBridge(preview, environmentId) {
     ]);
     if (d.avatarSession !== d.session) {
       d.avatarSession = d.session;
+      resetDotIcons();
       d.avatars = new Map();
     }
+    rememberDotIcon(result.dotPath ?? "", result.name, result.icon);
     if (result.icon && result.dotPath) {
       d.avatars.set(JSON.stringify([result.dotPath, result.name]), result.icon);
       if (d.avatars.size > 50) d.avatars.delete(d.avatars.keys().next().value);
@@ -334,6 +339,7 @@ export function createDotBridge(preview, environmentId) {
     for (const dot of result.dots) {
       const icon = d.avatars.get(JSON.stringify([dot.path, dot.name]));
       if (icon && !dot.icon) dot.icon = icon;
+      rememberDotIcon(dot.path, dot.name, dot.icon);
     }
     d.last = {
       ...result,
@@ -431,7 +437,7 @@ export function createDotBridge(preview, environmentId) {
       clearExtras();
       return true;
     }
-    if (action === "decide" || action === "file") {
+    if (action === "decide" || action === "file" || action === "openFile") {
       const currentMessage = d.last.messages.find((m) => m.id === args.id);
       if (
         action === "decide" &&
@@ -448,7 +454,12 @@ export function createDotBridge(preview, environmentId) {
         room: d.path,
         identity: source === d ? d.last.identity : undefined,
       });
-      return valid() ? result : null;
+      if (!valid()) return null;
+      if (action === "openFile" && result?.state === "opened") {
+        if (source === d) d.review = true;
+        source.show(true);
+      }
+      return result;
     }
     if (action === "review" || action === "download") {
       const source = d.last.messages.some((m) => m.id === args.id) ? d : archive;
@@ -709,7 +720,7 @@ export function createDotBridge(preview, environmentId) {
       });
       return (await d.watch) === true && current(room) === d;
     },
-    async send(text, room, _legacy, files = [], replyId) {
+    async send(text, room, _legacy, files = [], replyId, turn) {
       const d = current(room);
       if (
         !d ||
@@ -732,6 +743,7 @@ export function createDotBridge(preview, environmentId) {
             room: d.path,
             identity: d.last.identity,
             replyId,
+            ...(turn && { trackTurn: true, anchor: turn.anchor }),
             text,
             files,
           })) || { state: "review" }

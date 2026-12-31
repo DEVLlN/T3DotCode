@@ -650,3 +650,62 @@ diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/sr
 +}
 +
  function useGate(environment: EnvironmentPresentation) {
+diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+--- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
++++ b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+@@ -1,1 +1,2 @@
++import { DotModelIcon } from "../DotModelIcon";
+ import { type CSSProperties, memo } from "react";
+@@ -91,3 +92,4 @@
+ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
++  dotModel?: string | undefined;
+   driverKind: ProviderDriverKind;
+   displayName: string;
+@@ -110,4 +112,5 @@
+   indicatorBackground?: string;
+ }) {
++  if (props.dotModel !== undefined) return <DotModelIcon model={props.dotModel} />;
+   const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
+   const packageIcon = providerClients.get(props.driverKind)?.icon;
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -61,4 +61,5 @@
+       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
+       <ProviderInstanceIcon
++        dotModel={props.instanceId === "t3dotcode" ? props.slug : undefined}
+         driverKind={props.driverKind}
+         displayName={props.providerDisplayName}
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.tsx b/apps/web/src/components/chat/ProviderModelPicker.tsx
+--- a/apps/web/src/components/chat/ProviderModelPicker.tsx
++++ b/apps/web/src/components/chat/ProviderModelPicker.tsx
+@@ -428,4 +428,5 @@
+                     <ProviderInstanceIcon
+                       key={`${selection.instanceId}:${selection.model}`}
++                      dotModel={selection.instanceId === "t3dotcode" ? selection.model : undefined}
+                       driverKind={selection.entry.driverKind}
+                       displayName={selection.entry.displayName}
+@@ -448,4 +449,5 @@
+             <span data-chat-provider-model-picker-icon className="contents">
+               <ProviderInstanceIcon
++                dotModel={activeInstanceId === "t3dotcode" ? selectedModel?.slug ?? props.model ?? "" : undefined}
+                 driverKind={activeEntry.driverKind}
+                 displayName={activeEntry.displayName}
+diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
+--- a/apps/web/src/components/chat/V2LifecycleRow.tsx
++++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
+@@ -929,4 +929,5 @@
+         >
+           <ProviderInstanceIcon
++            dotModel={props.instanceId === "t3dotcode" ? model ?? "" : undefined}
+             driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
+             displayName={entry?.displayName ?? props.instanceId}
+diff --git a/apps/web/src/components/chat/ModelPickerSidebar.tsx b/apps/web/src/components/chat/ModelPickerSidebar.tsx
+--- a/apps/web/src/components/chat/ModelPickerSidebar.tsx
++++ b/apps/web/src/components/chat/ModelPickerSidebar.tsx
+@@ -102,4 +102,5 @@
+     >
+       <ProviderInstanceIcon
++        dotModel={props.entry.instanceId === "t3dotcode" ? "" : undefined}
+         driverKind={props.entry.driverKind}
+         displayName={props.entry.displayName}

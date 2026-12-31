@@ -162,7 +162,14 @@ export function publish({
     if (verifyBundle(stage) !== hash) throw Error("Staged files differ from the completed build.");
     writeFileSync(
       join(stage, marker),
-      JSON.stringify({ version: app.version, install: key, build: basename(target), hash }),
+      JSON.stringify({
+        version: app.version, install: key, build: basename(target), hash,
+        dotProvider: {
+          node: process.execPath,
+          script: join(base, "restart", key, "scripts", "dot-acp.mjs"),
+          nonce: randomUUID(),
+        },
+      }),
       { flag: "wx", mode: 0o600 },
     );
     if (exists && beforeSwitch) {

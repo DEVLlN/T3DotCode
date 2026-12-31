@@ -1,4 +1,5 @@
 import "./dotBridge.js";
+import { DotFace } from "./DotModelIcon";
 import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -53,31 +54,7 @@ export function useDotIdentity() {
 export function DotIcon({ className }: { className: string }) {
   const { name, icon } = useDotIdentity();
   if (icon) return <img alt="" src={icon} className={className + " object-contain"} />;
-  // A neutral face for a known Dot while its artwork is unavailable.
-  // Never infer a user's design from their Dot's name.
-  if (name)
-    return (
-      <svg aria-hidden="true" className={className} viewBox="0 0 36 36">
-        <rect x="1" y="7" width="34" height="23" rx="11.5" fill="var(--color-slate-300)" />
-        <rect x="1.5" y="6" width="33" height="21" rx="10.5" fill="var(--color-zinc-50)" />
-        <g
-          className="motion-safe:transition-transform motion-safe:duration-100"
-          style={{ transform: "var(--gaze, none)" }}
-        >
-          <ellipse cx="14" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
-          <ellipse cx="22" cy="17" rx="1.45" ry="2.45" fill="var(--color-zinc-800)" />
-        </g>
-      </svg>
-    );
-  return (
-    <span
-      aria-hidden="true"
-      className={
-        className +
-        " rounded-full bg-[radial-gradient(circle_at_30%_24%,#e2fff8,#40cbb4_36%,#467fe7_68%,#5544ba)]"
-      }
-    />
-  );
+  return <DotFace name={name} className={className} />;
 }
 
 // Only live ChatGPT navigation can supply switch destinations. Pins are preferences.

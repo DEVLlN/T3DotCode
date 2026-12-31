@@ -23,11 +23,11 @@ You need a ChatGPT account with Dot access and a T3 desktop build with **View �
 - **Give a Dot access to a computer** under **⋯ → T3 environments**. Each machine requires [separate approval](docs/using-dots.md#connect-a-t3-environment). Start with read-only access.
 - **Check for updates** under **Dot → … → Check for T3DotCode updates**. [See how updates work](docs/setup.md#update-t3dotcode).
 
-## Preview the model selector
+## See T3DotCode in action
 
-[Watch the 19-second demo (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
+[Watch the 19-second overview (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
 
-Tell Astra the boat’s name, switch to Ghost and ask for it in the same thread. Ghost receives the previous messages as a Markdown attachment in its existing ChatGPT conversation. This feature is in development and isn’t included in v1.8.0.
+The animated overview shows how to switch between Dots, share files and connect computers. It also previews choosing your Dot from the model selector in an existing thread. Your Dot receives earlier messages as a Markdown file in its existing ChatGPT conversation. Selecting a Dot as the model is still in development and isn’t included in v1.8.0.
 
 ---
 

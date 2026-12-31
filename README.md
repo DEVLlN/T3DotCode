@@ -25,7 +25,7 @@ You need a ChatGPT account with Dot access and a T3 desktop build with **View �
 
 ## Link your Dot to a T3 thread
 
-[Watch the 19-second overview (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
+[Watch the 23-second launch video (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
 
 Starting in v1.9.0, choose your Dot from the model selector in a new or existing thread. Your next message goes to your Dot’s existing ChatGPT conversation. When you switch from another model, T3 attaches earlier messages as `Context.md`. Check the thread for sensitive information first.
 

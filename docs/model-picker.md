@@ -1,6 +1,6 @@
 # Use a Dot as the thread model
 
-Available in T3DotCode v1.9.0 and later on desktop. [Watch the 31-second launch video](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4).
+Available in T3DotCode v1.9.0 and later on desktop. [Watch the 33-second launch video](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4).
 
 ## Before switching
 

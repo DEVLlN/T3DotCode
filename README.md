@@ -1,6 +1,6 @@
 # ![T3DotCode](docs/media/banner.png)
 
-Chat with your ChatGPT Dots inside [T3 Code](https://github.com/pingdotgg/t3code). Pin multiple Dots in the sidebar, share files and take voice calls where available. Your existing Stable or Nightly app keeps its projects, settings and backend.
+Chat with your ChatGPT Dot inside [T3 Code](https://github.com/pingdotgg/t3code). Customize your Dot, share files and make voice calls where available. Your existing Stable or Nightly app keeps its projects, settings and backend.
 
 **[Download for macOS](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup.dmg)** · **[Windows x64](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup-amd64.exe)** · **[Windows ARM64](https://github.com/DEVLlN/T3DotCode/releases/latest/download/T3DotCode-Setup-arm64.exe)** · [All releases](https://github.com/DEVLlN/T3DotCode/releases)
 
@@ -16,18 +16,18 @@ You need a ChatGPT account with Dot access and a T3 desktop build with **View �
 
 [Manual installation](docs/setup.md) · [Sign-in and privacy](docs/setup.md#chatgpt-sign-in-and-privacy) · [Uninstall](docs/setup.md#uninstall)
 
-## Use your Dots
+## Use your Dot
 
-- **Switch Dots** with the arrow beside your Dot. Pin the ones you want to keep in the sidebar.
-- **Find a Dot** with **⌘ Shift J** on Mac or **Ctrl Shift J** on Windows.
-- **Give a Dot access to a computer** under **⋯ → T3 environments**. Each machine requires [separate approval](docs/using-dots.md#connect-a-t3-environment). Start with read-only access.
+- **Customize your Dot** by selecting its name under the portrait and choosing **Customize Dot**.
+- **Find your Dot** with **⌘ Shift J** on Mac or **Ctrl Shift J** on Windows.
+- **Give your Dot access to a computer** under **⋯ → T3 environments**. Each machine requires [separate approval](docs/using-dots.md#connect-a-t3-environment). Start with read-only access.
 - **Check for updates** under **Dot → … → Check for T3DotCode updates**. [See how updates work](docs/setup.md#update-t3dotcode).
 
 ## See T3DotCode in action
 
 [Watch the 19-second overview (MP4)](https://github.com/DEVLlN/T3DotCode/raw/refs/heads/main/docs/media/T3DotCode-X.mp4) · [How the handoff works](docs/model-picker.md)
 
-The animated overview shows how to switch between Dots, share files and connect computers. It also previews choosing your Dot from the model selector in an existing thread. Your Dot receives earlier messages as a Markdown file in its existing ChatGPT conversation. Selecting a Dot as the model is still in development and isn’t included in v1.8.0.
+The animated overview shows how to customize your Dot, share files and connect computers. It also previews choosing your Dot from the model selector in an existing thread. Your Dot receives earlier messages as a Markdown file in its existing ChatGPT conversation. Selecting a Dot as the model is still in development and isn’t included in v1.8.0.
 
 ---
 
